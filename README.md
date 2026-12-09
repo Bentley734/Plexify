@@ -8,6 +8,11 @@ album art on it.
 It also comes with a phone app for [FruitBasket](https://github.com/hadobedo/FruitBasket): now playing, up next, your
 library and a home screen widget.
 
+<p align="center">
+  <img src="docs/radio.jpg" alt="FruityFish on the radio wheel, with the track's album art" width="71%">
+  <img src="docs/phone.jpg" alt="FruityFish's phone app: now playing" width="23.6%">
+</p>
+
 ## How to use
 
 1. Install FruityFish from FruitBasket (Get Apps).
