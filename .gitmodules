@@ -1,0 +1,3 @@
+[submodule "FruitBasket"]
+	path = FruitBasket
+	url = https://github.com/hadobedo/FruitBasket.git

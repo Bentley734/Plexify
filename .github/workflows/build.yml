@@ -1,0 +1,49 @@
+# Builds the radio payload (fruityfish.elf) and the phone app (FruitBasket app) from source. On a v* tag it also
+# publishes them as a GitHub release, which FruitBasket repos mirror.
+# While FruitBasket (the submodule) is private, set the FRUITBASKET_TOKEN secret to a token that can read it.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  PS5_SDK_VERSION: v0.50
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.FRUITBASKET_TOKEN || github.token }}
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -yq clang lld llvm python3-numpy python3-pil
+      - name: PS5 payload SDK
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/sdk.zip" "https://github.com/ps5-payload-dev/sdk/releases/download/$PS5_SDK_VERSION/ps5-payload-sdk.zip"
+          unzip -q "$RUNNER_TEMP/sdk.zip" -d "$RUNNER_TEMP/sdk"
+          cc=$(find "$RUNNER_TEMP/sdk" -path '*/bin/prospero-clang' | head -1)
+          echo "PS5_PAYLOAD_SDK=$(dirname "$(dirname "$cc")")" >> "$GITHUB_ENV"
+      - name: Radio
+        run: make
+      - name: Phone app
+        run: make -C phone
+      - name: Collect
+        run: |
+          mkdir out
+          cp fruityfish.elf out/
+          cp phone/build/fruityfish-phone.elf phone/build/app.json out/
+          [ ! -f phone/build/icon.bc7 ] || cp phone/build/icon.bc7 out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fruityfish
+          path: out/
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --title "FruityFish $GITHUB_REF_NAME" --generate-notes

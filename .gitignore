@@ -1,0 +1,6 @@
+*.elf
+*.o
+release/
+scratch/
+phone/build/
+__pycache__/

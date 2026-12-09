@@ -1,0 +1,39 @@
+# FruityFish - PS5 payload. `make` -> fruityfish.elf, `make release` -> release/fruityfish.elf.
+# The two names below are the only place the product name lives (APP_NAME reaches the code as -DAPP_NAME).
+NAME     ?= fruityfish
+APP_NAME ?= FruityFish
+
+# PS5 payload SDK: $(PS5_PAYLOAD_SDK), else the first of these that exists
+SDK     ?= $(or $(PS5_PAYLOAD_SDK),$(firstword $(wildcard $(HOME)/.local/opt/ps5-payload-sdk /opt/ps5-payload-sdk)))
+ifeq ($(SDK),)
+$(error PS5 payload SDK not found: set PS5_PAYLOAD_SDK)
+endif
+# the SDK runs the host's clang/lld through llvm-config; prefer the unversioned (main) LLVM, which has its lld
+LLVM_CONFIG ?= $(shell command -v llvm-config 2>/dev/null)
+export LLVM_CONFIG
+CC      := $(SDK)/bin/prospero-clang
+CFLAGS  := -target x86_64-sie-ps5 -O2 -Wall -Wextra -Wno-unused-parameter -DAPP_NAME='"$(APP_NAME)"'
+
+OUT     := $(NAME).elf
+SRCS    := src/main.c \
+           src/net/net.c \
+           src/jellyfin/jf.c src/jellyfin/json.c src/jellyfin/jf_pcm.c \
+           src/radio/passthru.c src/radio/game.c src/radio/cover.c src/radio/kwrap.c
+HDRS    := $(wildcard src/*.h src/*/*.h)
+# every kernel_* call goes through kwrap.c's mutex (the SDK's kernel r/w primitive is not thread-safe)
+WRAP    := -Wl,--wrap=kernel_copyin,--wrap=kernel_copyout,--wrap=kernel_proc_copyin,--wrap=kernel_proc_copyout,--wrap=kernel_getlong,--wrap=kernel_get_proc,--wrap=kernel_get_vmem_protection,--wrap=kernel_set_vmem_protection
+LIBS    := -lSceNet -lSceSsl -lSceHttp -lkernel_sys -lpthread -lkernel
+
+.PHONY: all release clean
+
+all: $(OUT)
+
+$(OUT): $(SRCS) $(HDRS) Makefile
+	$(CC) $(CFLAGS) -o $@ $(SRCS) $(WRAP) $(LIBS)
+
+release: $(OUT)
+	mkdir -p release
+	cp $(OUT) release/$(OUT)
+
+clean:
+	rm -rf $(OUT) release
