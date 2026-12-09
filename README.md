@@ -1,54 +1,44 @@
 # FruityFish
 
-FruityFish: Jellyfin client for your iFruit phone, built using the [FruitBasket SDK](https://github.com/hadobedo/FruitBasket#make-an-app)
-for building custom iFruit `cellphone` apps in GTA VI (currently for the PS5).
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support%20me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/nicksworks)
 
-Your music plays on the car radio, as a station on the wheel.
+**Your Jellyfin music on the GTA VI car radio** (jailbroken PS5). It's its own station on the radio wheel, with your
+album art on it.
 
-FruityFish has two parts:
+It also comes with a phone app for [FruitBasket](https://github.com/hadobedo/FruitBasket): now playing, up next, your
+library and a home screen widget.
 
-- **The radio** (`fruityfish.elf`): plays your library on the car radio. Works on its own.
-- **The phone app** (optional, installed with it from FruitBasket): Now Playing, Up Next and your library on the
-  iFruit phone, plus a home screen widget with the song and play / pause / skip.
+## How to use
 
-# Installation
+1. Install FruityFish from FruitBasket (Get Apps).
+2. Put your server in `/data/fruityfish/jellyfin.txt` on the PS5 (over FTP):
+   ```
+   url=http://<your server>:8096
+   api_key=<Jellyfin: Dashboard > API Keys > +>
+   ```
+3. Get in a car and tune to FruityFish. R2 / L2 skip, L3 shuffles.
 
-Install FruityFish from the [FruitBasket Store](https://github.com/hadobedo/FruitBasket/): you get the radio and the
-phone app, and phoned starts the radio each time the game launches. Radio only, without FruitBasket: send
-`fruityfish.elf` to your ELF loader (port 9021) once per game session (it stops when the game closes).
+The radio joins about a minute after the game starts (`attach_after=` in `/data/fruityfish/radio.txt`).
 
-Then fill in `/data/fruityfish/jellyfin.txt` on your PS5:
+No FruitBasket? Send `fruityfish.elf` (from [Releases](../../releases/latest)) to port 9021 each time you start the
+game. You get the radio, without the phone app.
 
-```
-url=http://<your server>:8096
-api_key=<Jellyfin Dashboard -> API Keys>
-```
+Proper Jellyfin login (username and password) is coming.
 
-# Use
+## Build
 
-Get in a car and tune to the FruityFish station. On the radio wheel: R2 / L2 skip, L3 shuffles.
+Needs the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk), and Python 3 (numpy, Pillow) for the phone app.
 
-In the phone app, Now Playing has two switches: **Home screen widget** shows or hides the widget, and **Triangle opens
-FruityFish** lets Triangle on the home screen open the app.
-
-# Build
-
-Needs the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk), plus Python 3 with numpy and Pillow for the phone app.
-
-```
+```sh
 git clone --recursive https://github.com/hadobedo/FruityFish
 make              # the radio: fruityfish.elf
-make -C phone     # the phone app: phone/build/fruityfish-phone.elf
+make -C phone     # the phone app
 ```
 
-GitHub Actions builds both on every push, and publishes them as a release on each `v*` tag.
+## Credits
 
-# Credits
+- Based on [mastersword64](https://github.com/mastersword64)'s GTA6-FM radio research
+- Made by [Nick's Works](https://x.com/Nicks_Works) (me!)
 
-Based on the GTA6-FM radio research of [mastersword64](https://github.com/mastersword64).
-
-**Not affiliated with the Jellyfin project or Rockstar Games.**
-
-# License
-
-GPL-3.0. `src/third_party/stb_image.h`: public domain / MIT (Sean Barrett).
+Not affiliated with Jellyfin or Rockstar Games. GPL-3.0; `src/third_party/stb_image.h` is public domain / MIT
+(Sean Barrett).
