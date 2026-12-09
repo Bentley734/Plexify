@@ -71,6 +71,7 @@ static void now_playing(double t) {
     }
     phone_require(0, 1);
     split(st + pos, artist, title, sizeof title);
+    if (!nt) { snprintf(title, sizeof title, "See Settings"); snprintf(artist, sizeof artist, "Coming soon: proper Jellyfin login with username and password"); }   // a fresh install / server not reached
     int playing = strcmp(state, "paused") != 0;
     track_time(el, tot, playing, t);
     g_playing = playing;
@@ -150,27 +151,27 @@ void app_event(int ev) {
         g_page = ev - PHONE_EV_PAGE(0); phone_log("page %d", g_page); list_refresh(); return;
     }
     switch (ev) {
-    case EV_JFM_PLAYPAUSE: case PHONE_EV_CARD_PLAYPAUSE: radio_cmd("status", st, sizeof st);
+    case EV_FF_PLAYPAUSE: case PHONE_EV_CARD_PLAYPAUSE: radio_cmd("status", st, sizeof st);
         radio_cmd(!strncmp(st, "paused", 6) ? "resume" : "pause", NULL, 0); phone_log("play/pause (was: %.60s)", st[0] ? st : "no reply"); break;
-    case EV_JFM_NEXT: case PHONE_EV_CARD_NEXT: radio_cmd("next", NULL, 0); break;
-    case EV_JFM_PREV: case PHONE_EV_CARD_PREV: radio_cmd("prev", NULL, 0); break;
-    case EV_JFM_SHUFFLE: radio_cmd("shuffle", NULL, 0); g_off[1] = 0; break;
-    case EV_JFM_TRIANGLE:
+    case EV_FF_NEXT: case PHONE_EV_CARD_NEXT: radio_cmd("next", NULL, 0); break;
+    case EV_FF_PREV: case PHONE_EV_CARD_PREV: radio_cmd("prev", NULL, 0); break;
+    case EV_FF_SHUFFLE: radio_cmd("shuffle", NULL, 0); g_off[1] = 0; break;
+    case EV_FF_TRIANGLE:
         g_tri = !g_tri; phone_card_hotkey(g_tri); phone_log("Triangle %s", g_tri ? "opens FruityFish" : "off");
         if (g_tri) unlink(g_tri_off); else { FILE *f = fopen(g_tri_off, "w"); if (f) fclose(f); }
         break;
-    case EV_JFM_WIDGET:
+    case EV_FF_WIDGET:
         g_widget = !g_widget; phone_card_show(g_widget); phone_log("home screen widget %s", g_widget ? "shown" : "hidden");
         if (g_widget) unlink(g_widget_off); else { FILE *f = fopen(g_widget_off, "w"); if (f) fclose(f); }
         break;
-    case EV_JFM_REFRESH: radio_cmd("reload", NULL, 0); phone_log("refresh: the radio reloads the library"); break;
-    case EV_JFM_PGPREV: page_move(-ROWS); return;
-    case EV_JFM_PGNEXT: page_move(ROWS); return;
-    case EV_JFM_PGBACK: page_move(-100); return;
-    case EV_JFM_PGFWD: page_move(100); return;
+    case EV_FF_REFRESH: radio_cmd("reload", NULL, 0); phone_log("refresh: the radio reloads the library"); break;
+    case EV_FF_PGPREV: page_move(-ROWS); return;
+    case EV_FF_PGNEXT: page_move(ROWS); return;
+    case EV_FF_PGBACK: page_move(-100); return;
+    case EV_FF_PGFWD: page_move(100); return;
     default: {
-        static const int row_ev[ROWS] = {EV_JFM_ROW0, EV_JFM_ROW1, EV_JFM_ROW2, EV_JFM_ROW3, EV_JFM_ROW4, EV_JFM_ROW5, EV_JFM_ROW6};
-        static const int add_ev[ROWS] = {EV_JFM_ADD0, EV_JFM_ADD1, EV_JFM_ADD2, EV_JFM_ADD3, EV_JFM_ADD4, EV_JFM_ADD5, EV_JFM_ADD6};
+        static const int row_ev[ROWS] = {EV_FF_ROW0, EV_FF_ROW1, EV_FF_ROW2, EV_FF_ROW3, EV_FF_ROW4, EV_FF_ROW5, EV_FF_ROW6};
+        static const int add_ev[ROWS] = {EV_FF_ADD0, EV_FF_ADD1, EV_FF_ADD2, EV_FF_ADD3, EV_FF_ADD4, EV_FF_ADD5, EV_FF_ADD6};
         for (int i = 0; i < ROWS; i++) {
             if (ev == row_ev[i] && g_kind[i]) {        // play it (a queue entry: the ones before it go)
                 snprintf(c, sizeof c, g_kind[i] == 'q' ? "playq %d" : "play %d", g_idx[i]); radio_cmd(c, NULL, 0);

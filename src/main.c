@@ -60,7 +60,7 @@ static void notify(const char *fmt, ...) {
 }
 
 // ---------------- settings (radio.txt) ----------------
-static int g_shuffle = 1, g_volume = 35, g_mode_car = 1, g_track_notify, g_station_mode = 1;
+static int g_shuffle = 1, g_volume = 35, g_mode_car = 1, g_track_notify, g_station_mode = 1, g_attach_after = 60;
 static void load_settings(void) {
     FILE *f = fopen(CFG_RADIO, "r");
     if (!f) {
@@ -81,6 +81,7 @@ static void load_settings(void) {
         else if (!strncmp(l, "volume=", 7)) g_volume = atoi(l + 7);
         else if (!strncmp(l, "mode=", 5)) g_mode_car = strncmp(l + 5, "always", 6) != 0;
         else if (!strncmp(l, "track_notify=", 13)) g_track_notify = atoi(l + 13) != 0;
+        else if (!strncmp(l, "attach_after=", 13)) g_attach_after = atoi(l + 13);
         else if (!strncmp(l, "station=", 8)) g_station_mode = strncmp(l + 8, "tuned", 5) != 0;
     }
     fclose(f);
@@ -324,6 +325,7 @@ static int diag(char *d, size_t n) {
 
 static int poll_cmd(void) {
     int r = C_NONE;
+    if (!access(FB_STOP, F_OK)) { unlink(FB_STOP); L("stop: uninstalled from FruitBasket"); return C_STOP; }
     char c[128];
     struct sockaddr_in from;
     socklen_t fl = sizeof from;
@@ -451,6 +453,7 @@ void kwrap_enable(void);
 
 int main(void) {
     kwrap_enable();
+    { struct stat st; if (stat(DATA_DIR, &st) && !stat(OLD_DATA_DIR, &st)) rename(OLD_DATA_DIR, DATA_DIR); }   // (settings from before 0.1)
     mkdir(DATA_DIR, 0777);
     g_start = now_s();
 
@@ -483,7 +486,7 @@ int main(void) {
     g_t = calloc(MAXT, sizeof *g_t);
     if (!g_t) { L("out of memory"); return 1; }
     int n = load_library(g_t);
-    if (n > 0) { g_nt = n; g_jf_ok = 1; notify("%s: %d tracks", APP_NAME, n); }
+    if (n > 0) { g_nt = n; g_jf_ok = 1; }   // (the count goes in the radio wheel notification: this runs at the game's launch)
     else notify("%s: no tracks - set url and api_key in %s", APP_NAME, CFG_JELLYFIN);
     set_order(g_shuffle, -1);
 
@@ -497,13 +500,24 @@ int main(void) {
         for (int w = 0; w < 20; w++) { if (poll_cmd() == C_STOP) { L("stopped"); return 0; } usleep(100000); }
         if (!game_alive()) { L("game: gone before the radio was ready"); return 0; }
     }
+    // nothing written to the game while it loads (2026-12-09: a console crash 4 s after attaching on the loading
+    // screen): wait until it has run attach_after seconds (radio.txt; it loads into the world well before). A game
+    // already running that long (FruityFish started mid-game) is attached at once.
+    double age = game_age();
+    if (age >= 0 && age < g_attach_after) {
+        L("game: started %.0f s ago, attaching at %d s (attach_after)", age, g_attach_after);
+        while ((age = game_age()) >= 0 && age < g_attach_after) {
+            for (int w = 0; w < 10; w++) { if (poll_cmd() == C_STOP) { L("stopped"); return 0; } usleep(100000); }
+            if (!game_alive()) { L("game: gone before attaching"); return 0; }
+        }
+    }
     if (g_station_mode) g_station = game_station_setup();
     if (g_station) {
         pt_only(g_station);         // before the feed starts, so no other station is ever fed
         if (cover_start(L) == 0) g_cover = 1;
         update_label();
-        notify("%s is on the radio wheel", APP_NAME);
-    } else L("output: over whichever station is tuned");
+        notify("%s is on the radio wheel \xc2\xb7 %d tracks", APP_NAME, g_nt);
+    } else { L("output: over whichever station is tuned"); if (g_nt) notify("%s: %d tracks, over the tuned station", APP_NAME, g_nt); }
     if (pt_start(game_pid(), L)) { notify("%s: the radio feed could not start", APP_NAME); return 1; }
     L("output: the game's radio, pid %d", (int)game_pid());
 

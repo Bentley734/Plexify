@@ -13,8 +13,8 @@ Game: GTA VI PPSA38500 v01.002.001. Game facts and their evidence: [NOTES.md](NO
   R2 / L2 skip, L3 toggles shuffle. No overlay or menu.
 - The wheel label shows FruityFish, title, artist and the controls, and updates while the wheel is open. Album art
   goes on the station's wheel icon.
-- One instance (UDP 9118). Data in `/data/gta6-fm` (`jellyfin.txt`: `url`, `api_key`, optional `user`; `radio.log`).
-- FruitBasket installs it as the `jfm_radio` payload (`start: game`): phoned starts it once per game session.
+- One instance (UDP 9118). Data in `/data/fruityfish` (moved from `/data/gta6-fm` at start) (`jellyfin.txt`: `url`, `api_key`, optional `user`; `radio.log`).
+- FruitBasket installs it as the `fruityfish_radio` payload (`start: game`): phoned starts it once per game session.
 
 ## Layout
 
@@ -22,7 +22,7 @@ Game: GTA VI PPSA38500 v01.002.001. Game facts and their evidence: [NOTES.md](NO
 - `src/radio/`: the game side (station, label, song-line cave, passthrough feed, wheel buttons, icon).
 - `src/net/`: HTTP(S) on libSceHttp (from FruitBasket).
 - `src/main.c`: player, queue, control protocol.
-- `phone/`: the phone app and home screen widget (a FruitBasket app: `layout.py`, `app.c`). Slug `jfm`.
+- `phone/`: the phone app and home screen widget (a FruitBasket app: `layout.py`, `app.c`). Slug `fruityfish`.
 - `FruitBasket/`: submodule, the SDK the phone app builds against (`FRUITBASKET=<checkout>` to use another).
 - `.github/workflows/build.yml`: CI; a `v*` tag publishes `fruityfish.elf`, `fruityfish-phone.elf`, `app.json`,
   `icon.bc7` as a release.

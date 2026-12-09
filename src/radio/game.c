@@ -13,6 +13,7 @@
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <sys/user.h>
 #include <ps5/kernel.h>
 #include "game.h"
@@ -109,8 +110,17 @@ static int code_rw(uint64_t a, void *v, size_t n, int write) {
 }
 
 // ---- the process ----
-struct app_info { uint32_t app_id; uint64_t unknown1; uint32_t app_type; char title_id[10]; char unknown2[0x3c]; };
-int sceKernelGetAppInfo(pid_t pid, struct app_info *info);
+int sceKernelGetAppInfo(pid_t pid, void *info);
+static int is_title(pid_t pid) {   // the title id is found by its shape (4 capitals, 5 digits): its offset in the info isn't fixed
+    uint8_t info[0x100]; memset(info, 0, sizeof info);
+    if (sceKernelGetAppInfo(pid, info)) return 0;
+    for (size_t i = 0; i + 9 <= sizeof info; i++) {
+        size_t k;
+        for (k = 0; k < 9; k++) { uint8_t c = info[i + k]; if (k < 4 ? (c < 'A' || c > 'Z') : (c < '0' || c > '9')) break; }
+        if (k == 9) return !memcmp(info + i, GAME_TITLE, 9);
+    }
+    return 0;
+}
 
 static pid_t find_game(void) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0 };
@@ -125,10 +135,7 @@ static pid_t find_game(void) {
             struct kinfo_proc *k = (struct kinfo_proc *)p;
             if (k->ki_structsize <= 0) break;
             p += k->ki_structsize;
-            struct app_info ai;
-            memset(&ai, 0, sizeof ai);
-            if (k->ki_pid > 0 && !strncmp(k->ki_comm, GAME_COMM, sizeof GAME_COMM - 1) &&
-                !sceKernelGetAppInfo(k->ki_pid, &ai) && !strncmp(ai.title_id, GAME_TITLE, 9)) { found = k->ki_pid; break; }
+            if (k->ki_pid > 0 && !strncmp(k->ki_comm, GAME_COMM, sizeof GAME_COMM - 1) && is_title(k->ki_pid)) { found = k->ki_pid; break; }
         }
     }
     free(buf);
@@ -145,6 +152,13 @@ int game_attach(game_log_fn log) {
 }
 pid_t game_pid(void) { return g_pid; }
 int game_alive(void) { return g_pid > 0 && find_game() == g_pid; }
+double game_age(void) {   // seconds since the game process started (kinfo_proc ki_start), -1 if unknown
+    if (g_pid <= 0) return -1;
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)g_pid }; uint8_t b[8192]; size_t len = sizeof b;
+    if (sysctl(mib, 4, b, &len, NULL, 0) || len < sizeof(struct kinfo_proc)) return -1;
+    const struct kinfo_proc *k = (const struct kinfo_proc *)b; struct timeval now; gettimeofday(&now, NULL);
+    return (double)(now.tv_sec - k->ki_start.tv_sec) + (now.tv_usec - k->ki_start.tv_usec) / 1e6;
+}
 
 int game_radio_ready(void) {
     uint64_t r = r64(RADIO_PTR);

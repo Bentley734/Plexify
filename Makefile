@@ -12,7 +12,7 @@ endif
 LLVM_CONFIG ?= $(shell command -v llvm-config 2>/dev/null)
 export LLVM_CONFIG
 CC      := $(SDK)/bin/prospero-clang
-CFLAGS  := -target x86_64-sie-ps5 -O2 -Wall -Wextra -Wno-unused-parameter -DAPP_NAME='"$(APP_NAME)"'
+CFLAGS  := -target x86_64-sie-ps5 -Wl,--build-id=sha1 -O2 -Wall -Wextra -Wno-unused-parameter -DAPP_NAME='"$(APP_NAME)"'
 
 OUT     := $(NAME).elf
 SRCS    := src/main.c \

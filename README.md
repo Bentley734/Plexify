@@ -17,7 +17,7 @@ Install FruityFish from the [FruitBasket Store](https://github.com/hadobedo/Frui
 phone app, and phoned starts the radio each time the game launches. Radio only, without FruitBasket: send
 `fruityfish.elf` to your ELF loader (port 9021) once per game session (it stops when the game closes).
 
-Then fill in `/data/gta6-fm/jellyfin.txt` on your PS5:
+Then fill in `/data/fruityfish/jellyfin.txt` on your PS5:
 
 ```
 url=http://<your server>:8096

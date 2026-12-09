@@ -7,14 +7,16 @@
 #endif
 #define APP_VERSION "0.1"
 
-// Console paths. Kept identical to the radio this payload replaces (GTA6-FM-jellyfin), so the jfm phone app
-// and existing configs keep working. FruitBasket itself installs the ELF to /data/fruitbasket/apps/jfm_radio/.
-#define DATA_DIR      "/data/gta6-fm"
+// Console paths. FruitBasket installs the ELF to /data/fruitbasket/apps/fruityfish_radio/. The data folder was
+// /data/gta6-fm before 0.1 (the radio this payload replaces): moved here at start (OLD_DATA_DIR).
+#define DATA_DIR      "/data/fruityfish"
+#define OLD_DATA_DIR  "/data/gta6-fm"
 #define CFG_RADIO     DATA_DIR "/radio.txt"      // shuffle=, track_notify=, ...
 #define CFG_JELLYFIN  DATA_DIR "/jellyfin.txt"   // url=, api_key=, user=, playlist=, parent_id=, genre=, limit=
 #define LOG_FILE      DATA_DIR "/radio.log"
 #define NOWPLAYING    DATA_DIR "/nowplaying.txt"
 #define CMD_FILE      DATA_DIR "/cmd.txt"        // one command, read and deleted every 0.5 s
+#define FB_STOP       "/data/fruitbasket/apps/fruityfish_radio/stop"   // FruitBasket's uninstall: stop cleanly (as "stop")
 #define ICON_BACKUP   DATA_DIR "/vault_icon.bin" // the game's own wheel icon (64 KB BC7), restored on stop
 #define LABEL_STATE   DATA_DIR "/label.txt"      // pid, text object, its own string pointer (restore after a crash)
 

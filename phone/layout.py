@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.environ.get('FRUITBASKET') or os.path.join(HERE, '../FruitBasket'), 'sdk/layout'))   # the SDK
 from phonekit import App
 from phonekit.ui import *
+import phonekit.ui as ui
 from author import ABOUT, CREDITS
 
 ART = 'audio_mix_the_vault'   # The Vault's wheel icon: the radio paints the current track's cover into it
@@ -46,13 +47,25 @@ def tab_bar():
     return [panel('PAN_TabBar', [rect('RECT_TabBg', color='COLOR_BACKGROUND_XDARK', lp=FILL()),
                                  rect('RECT_TabTop', color=CARD, lp=LP(h=2)), tabs], LP(h=TAB_H, va='VALIGN_BOTTOM'))]
 
-# The icon: icon.png (our own J on a purple gradient; not Jellyfin's logo - see their branding rules), or JFM_ICON
+# The icon: icon.png (our own J on a purple gradient; not Jellyfin's logo - see their branding rules), or FF_ICON
 
-ICON = os.environ.get('JFM_ICON') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon.png')
-app = App(name='FruityFish', slug='jfm', glyph='NOTIFICATION_HEADPHONES', icon=ICON, card=True, card_art=ART, card_controls=True,
-          about=ABOUT, credits=CREDITS, version='0.1', changes='First release', footer_items=tab_bar, footer_height=TAB_H, tab_hotkey=len(TABS),
+SETTINGS = 3                  # the Settings page (top right; not a tab)
+def header_items():
+    """About at the top left, Settings at the top right; Back on those two pages."""
+    p = app.current_page
+    if p in (ui.ABOUT, SETTINGS): return [app.back_button()]
+    st = panel('BTN_Settings_%d' % p, [rect('RECT_Focus', style='WIDGET_FOCUS_ADORNMENT', radius=24, binding=focus_binding()),
+               label('TXT_Settings', 'Settings', 'WIDGET_SUBHEADER_TEXT', CENTER(), color=app.header_text_color, size=40)],
+               LP(200, 80, va='VALIGN_CENTER'), page_link(SETTINGS, p))
+    # a horizontal stack (Left / Right step through a stack's children; in a panel, and by position, Right from About found nothing)
+    gap = rect('RECT_HeaderGap', color='COLOR_PURE_BLACK', alpha=0, lp=LP(864 - 8 - 180 - 200 - 8, 80))
+    return [stack('STACK_HeaderRow_%d' % p, [app.about_button(), gap, st], LP(h=80, va='VALIGN_CENTER'), horizontal=True, padding=0, behaviors=[row_nav()])]
+
+ICON = os.environ.get('FF_ICON') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon.png')
+app = App(name='FruityFish', slug='fruityfish', glyph='NOTIFICATION_HEADPHONES', icon=ICON, card=True, card_art=ART, card_controls=True,
+          about=ABOUT, header_items=lambda: header_items(), parents={SETTINGS: 0}, credits=CREDITS, version='0.1', changes='First release', footer_items=tab_bar, footer_height=TAB_H, tab_hotkey=len(TABS),
           requires=[('FruityFish radio', 'github.com/hadobedo/FruityFish')],
-          depends=['jfm_radio'],   # the radio payload (repo/fruityfish.json: ../FruityFish)
+          depends=['fruityfish_radio'],   # the radio payload (repo/fruityfish.json: ../FruityFish)
           description='Your Jellyfin music in the car')
 
 def skip_glyph(back):          # |< or >| from the game's play triangle and a bar
@@ -85,13 +98,13 @@ def screen():
         label('TXT_Elapsed', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_LEFT'), color=MUTED, size=40, binding=bind('RawText', INT(0), time=True)),
         label('TXT_Remaining', ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_RIGHT'), color=MUTED, size=40, binding=bind('RawText', INT(1), time=True))],
         LP(600, ha='HALIGN_CENTER'))
-    transport = stack('STACK_Transport', [button('JFM_PREV', 'Prev', 160, 160, content=skip_glyph(True)),
-                                          button('JFM_PLAYPAUSE', ' ', 200, 200, bg=ACCENT, content=playpause()),
-                                          button('JFM_NEXT', 'Next', 160, 160, content=skip_glyph(False))],
+    transport = stack('STACK_Transport', [button('FF_PREV', 'Prev', 160, 160, content=skip_glyph(True)),
+                                          button('FF_PLAYPAUSE', ' ', 200, 200, bg=ACCENT, content=playpause()),
+                                          button('FF_NEXT', 'Next', 160, 160, content=skip_glyph(False))],
                       LP(ha='HALIGN_CENTER', m=(0, 8, 0, 0)), horizontal=True, padding=48, behaviors=[row_nav()])
-    extras = stack('STACK_Extras', [button('JFM_SHUFFLE', 'Shuffle', 220, 100, content=shuffle_look())],
+    extras = stack('STACK_Extras', [button('FF_SHUFFLE', 'Shuffle', 220, 100, content=shuffle_look())],
                    LP(ha='HALIGN_CENTER'), horizontal=True, padding=24, behaviors=[row_nav()])   # (volume buttons: later)
-    return stack('STACK_Player', [art, title, artist, progress, times, transport, extras, settings()], LP(), padding=12)
+    return stack('STACK_Player', [art, title, artist, progress, times, transport, extras], LP(), padding=12)
 
 def switch_row(name, text, ev, on):
     """A row with an on/off switch (shown for the STATE values in on). Cross or Left / Right flip it (ev)."""
@@ -105,22 +118,22 @@ def settings():
     """The switches: Triangle on the phone's home screen opens FruityFish (its prompt says so); the home screen widget
     (the card) shown. They sit in a navigable column of their own: a bare focusable between the player's navigable
     rows was skipped (Down from Shuffle went straight to the tabs)."""
-    rows = [switch_row('Triangle', 'Triangle opens FruityFish', 'JFM_TRIANGLE', TRI_ON),
-            switch_row('Widget', 'Home screen widget', 'JFM_WIDGET', WIDGET_ON)]
+    rows = [switch_row('Triangle', 'Triangle opens FruityFish', 'FF_TRIANGLE', TRI_ON),
+            switch_row('Widget', 'Home screen widget', 'FF_WIDGET', WIDGET_ON)]
     return stack('STACK_Settings', rows, LP(ha='HALIGN_CENTER', m=(0, 8, 0, 0)), padding=8, behaviors=[nav(None)])
 
 def track_list(library):
-    """ROWS focusable two-line rows over one multi-line label (TEXT(2)). Cross on a row posts JFM_ROW<i> (play it); in
-    the Library, Right goes to its + (JFM_ADD<i>: add it to the queue). Under the list: the range line, then paging."""
+    """ROWS focusable two-line rows over one multi-line label (TEXT(2)). Cross on a row posts FF_ROW<i> (play it); in
+    the Library, Right goes to its + (FF_ADD<i>: add it to the queue). Under the list: the range line, then paging."""
     p = app.current_page; rows = []; rw = W - (ROW_H + 16 if library else 0)
     for i in range(ROWS):
         hi = rect('RECT_RowHi', color=CARD, radius=16, lp=FILL(), binding=focus_binding())
-        rowb = panel('BTN_Row_%d_%d' % (p, i), [hi], LP(rw, ROW_H), [focusable(), selectable(event('JFM_ROW%d' % i))])
+        rowb = panel('BTN_Row_%d_%d' % (p, i), [hi], LP(rw, ROW_H), [focusable(), selectable(event('FF_ROW%d' % i))])
         if library:
             add = panel('BTN_Add_%d_%d' % (p, i), [rect('RECT_AddBg', color=CARD, radius=ROW_H // 2, lp=CENTER(72, 72)),
                                                   rect('RECT_AddHi', color=ACCENT, radius=ROW_H // 2, lp=CENTER(72, 72), binding=focus_binding()),
                                                   label('TXT_Add', '+', 'WIDGET_HEADER_TEXT', CENTER(), color=WHITE, size=48)],
-                        LP(ROW_H, ROW_H), [focusable(), selectable(event('JFM_ADD%d' % i))])
+                        LP(ROW_H, ROW_H), [focusable(), selectable(event('FF_ADD%d' % i))])
             rows.append(stack('STACK_Row%d' % i, [rowb, add], LP(W, ROW_H), horizontal=True, padding=16, behaviors=[row_nav()]))
         else:
             rows.append(rowb)
@@ -128,8 +141,8 @@ def track_list(library):
     def text(name, color, t): return label(name, ' ', 'WIDGET_SUBHEADER_TEXT', LP(rw - 56, ha='HALIGN_LEFT', va='VALIGN_TOP', m=(28, 0, 0, 0)),
                                            color=color, size=LIST_PT, halign='LEFT', binding=bind_text(TEXT(t)))
     lst = panel('PAN_List', [focus_col, text('TXT_List', WHITE, 2), text('TXT_ListArtists', MUTED, 3)], LP(W, ROW_H * ROWS + 2 * LINE, ha='HALIGN_CENTER'))
-    pg = [button('JFM_PGPREV', 'Previous', 220, 88, size=34), button('JFM_PGNEXT', 'More', 220, 88, size=34)]
-    if library: pg = [button('JFM_PGBACK', '\u2212 100', 150, 88, size=34)] + pg + [button('JFM_PGFWD', '+ 100', 150, 88, size=34)]
+    pg = [button('FF_PGPREV', 'Previous', 220, 88, size=34), button('FF_PGNEXT', 'More', 220, 88, size=34)]
+    if library: pg = [button('FF_PGBACK', '\u2212 100', 150, 88, size=34)] + pg + [button('FF_PGFWD', '+ 100', 150, 88, size=34)]
     paging = stack('STACK_Paging', pg, LP(ha='HALIGN_CENTER'), horizontal=True, padding=16, behaviors=[row_nav()])
     return stack('STACK_ListPage', [lst, paging], LP(), padding=8)
 
@@ -147,6 +160,16 @@ def heading(text_):
     return panel('PAN_Heading', [label('TXT_Heading', text_, 'WIDGET_HEADER_TEXT', LP(ha='HALIGN_LEFT', m=(28, 0, 0, 0)), color=WHITE, size=40)],
                  LP(W, ha='HALIGN_CENTER', m=(0, 20, 0, 4)))   # left, in line with the rows' text
 
+def info(name, lines):
+    """Plain text lines under a heading."""
+    return [heading(name)] + [label('TXT_Info', t, 'WIDGET_SUBHEADER_TEXT', LP(W - 56, ha='HALIGN_CENTER'), color=MED, size=32) for t in lines]
+
+@app.page(SETTINGS)
+def settings_page():
+    return stack('STACK_SettingsPage', [heading('Settings'), settings()]
+                 + info('Setup', ['Edit /data/fruityfish/jellyfin.txt over FTP:', 'url (your server) and api_key', '(Jellyfin: Dashboard > API Keys > +)'])
+                 + info('Coming soon', ['Proper Jellyfin login with', 'username and password']), LP(m=(0, 16, 0, 0)), padding=8)
+
 @app.page(1)
 def up_next():
     return stack('STACK_UpNext', [now_row(), heading('Next up'), track_list(False)], LP(), padding=8)
@@ -154,7 +177,7 @@ def up_next():
 @app.page(2)
 def library():
     # Refresh: the radio loads the Jellyfin library again (new albums without restarting it)
-    refresh = stack('STACK_Refresh', [button('JFM_REFRESH', 'Refresh library', 340, 80, size=34)], LP(ha='HALIGN_CENTER'),
+    refresh = stack('STACK_Refresh', [button('FF_REFRESH', 'Refresh library', 340, 80, size=34)], LP(ha='HALIGN_CENTER'),
                     horizontal=True, behaviors=[row_nav()])
     return stack('STACK_Library', [track_list(True), refresh], LP(m=(0, 16, 0, 0)), padding=8)
 

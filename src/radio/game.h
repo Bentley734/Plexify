@@ -9,6 +9,7 @@ typedef void (*game_log_fn)(const char *fmt, ...);
 int   game_attach(game_log_fn log);   // finds the game process: 0 ok, -1 not running
 pid_t game_pid(void);
 int   game_alive(void);               // 1 while the attached process is still the game
+double game_age(void);              // seconds since the game started (-1 unknown)
 int   game_radio_ready(void);         // 1 once the radio object and its station list exist
 // The Vault (a hidden station the game streams normally) on the radio wheel: our station. Returns its station
 // pointer, 0 on failure. Safe to call again (e.g. after the game rebuilt its list).

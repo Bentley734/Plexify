@@ -185,8 +185,7 @@ The rest:
   plays what is buffered (~0.8 s) and skips to the next track.
 - Bandwidth: 1.5 Mbit/s per track (PCM) instead of 192 kbit/s MP3. Fine on a LAN, maybe not remotely.
 - Should `stop` hide The Vault again? It stays on the wheel (as before).
-- The data folder stays `/data/gta6-fm` for compatibility with existing configs and the jfm app. Move it to
-  `/data/fruitbasket/apps/jfm_radio/` later? jfm doesn't read these files, so only the user's config would move.
+- The data folder is `/data/fruityfish` (`/data/gta6-fm` before 0.1: moved at start).
 - If the payload dies without `stop`, The Vault's text object keeps pointing at the bss buffer. Should the game
   unload that dictionary, its destructor would free a non-heap pointer. GTA6-FM-jellyfin had the same exposure.
   A new run restores the pointer from `label.txt` (same pid) on `stop`.
