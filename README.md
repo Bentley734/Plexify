@@ -10,12 +10,12 @@ library and a home screen widget.
 
 <p align="center">
   <img src="docs/radio.jpg" alt="FruityFish on the radio wheel, with the track's album art" width="71%">
-  <img src="docs/phone.jpg" alt="FruityFish's phone app: now playing" width="23.6%">
+  <a href="https://github.com/hadobedo/FruitBasket"><img src="docs/phone.jpg" alt="FruityFish's phone app: now playing" width="23.6%"></a>
 </p>
 
 ## How to use
 
-1. Install FruityFish from FruitBasket (Get Apps).
+1. Install FruityFish from [FruitBasket](https://github.com/hadobedo/FruitBasket) (Get Apps).
 2. Put your server in `/data/fruityfish/jellyfin.txt` on the PS5 (over FTP):
    ```
    url=http://<your server>:8096
