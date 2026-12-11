@@ -5,7 +5,7 @@
 //
 // A payload has no access to the system's root certificates: every server fails verification with "unknown CA"
 // (verify error 0x20; measured in FruitBasket). The SSL callback accepts that one error and no other (a wrong name,
-// an expired certificate still fail). So https:// to a Jellyfin server is encrypted but the server isn't
+// an expired certificate still fail). So https:// to a media server is encrypted but the server isn't
 // authenticated. Plain http:// works as well.
 #include <pthread.h>
 #include <stdbool.h>
@@ -37,7 +37,7 @@ int sceHttpsSetSslCallback(int, int (*)(int, unsigned int, void *const *, int, v
 
 #define VERIFY_UNKNOWN_CA 0x20
 #define HDR_OVERWRITE 0
-char net_why[96];
+_Thread_local char net_why[96];
 static int g_tmpl = -1;
 static pthread_mutex_t g_init = PTHREAD_MUTEX_INITIALIZER;
 
@@ -63,21 +63,22 @@ static int net_init(void) {
 }
 
 // "Name: value\r\n" lines -> request headers
-static void add_headers(int req, const char *h) {
+static int add_headers(int req, const char *h) {
     while (h && *h) {
         const char *eol = strstr(h, "\r\n"), *end = eol ? eol : h + strlen(h), *colon = memchr(h, ':', (size_t)(end - h));
         if (colon) {
-            char name[64], value[512];
+            char name[64], value[4096];
             size_t nl = (size_t)(colon - h), vl;
             const char *v = colon + 1; while (v < end && *v == ' ') v++;
             vl = (size_t)(end - v);
             if (nl < sizeof name && vl < sizeof value) {
                 memcpy(name, h, nl); name[nl] = 0; memcpy(value, v, vl); value[vl] = 0;
-                sceHttpAddRequestHeader(req, name, value, HDR_OVERWRITE);
-            }
-        }
+                if (sceHttpAddRequestHeader(req, name, value, HDR_OVERWRITE) < 0) return -1;
+            } else return -1;
+        } else return -1;
         h = eol ? eol + 2 : end;
     }
+    return 0;
 }
 
 struct net_stream { int conn, req; long long len; };
@@ -89,7 +90,11 @@ int net_open(const char *url, const char *headers, net_stream **out) {
     if (c < 0) { snprintf(net_why, sizeof net_why, "connection %x", c); return NET_ESETUP; }
     int req = sceHttpCreateRequestWithURL(c, 0 /* GET */, url, 0);
     if (req < 0) { snprintf(net_why, sizeof net_why, "request %x", req); sceHttpDeleteConnection(c); return NET_ESETUP; }
-    add_headers(req, headers);
+    if (add_headers(req, headers)) {
+        snprintf(net_why, sizeof net_why, "request headers could not be set");
+        sceHttpDeleteRequest(req); sceHttpDeleteConnection(c);
+        return NET_ESETUP;
+    }
     sceHttpSetConnectTimeOut(req, 10 * 1000000);
     sceHttpSetRecvTimeOut(req, 30 * 1000000);
     int status = 0, r = NET_ECONNECT, e = sceHttpSendRequest(req, NULL, 0);

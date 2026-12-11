@@ -1,10 +1,11 @@
-// main.c - FruityFish: plays your Jellyfin music on GTA VI's car radio (PS5 payload).
+// main.c - FruityFish: plays your Plex music on GTA VI's car radio (PS5 payload).
 // Copyright (C) 2026 hadobedo. GPL-3.0-or-later (see LICENSE).
 //
-// The player: the track list from the Jellyfin server, the play order and queue, the control protocol (UDP 9112 and
-// cmd.txt, see PROTOCOL.md) and the feed into the game's radio (radio/passthru.c). The server transcodes every
-// track to 48 kHz stereo PCM, so nothing is decoded here.
+// The player: the track list from the Plex server, the play order and queue, the control protocol (UDP 9112 and
+// cmd.txt, see PROTOCOL.md) and the feed into the game's radio (radio/passthru.c). Plex transcodes to MP3; the console decodes
+// and resamples it to 48 kHz stereo PCM without a companion service.
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,14 +19,16 @@
 #include <sys/stat.h>
 
 #include "config.h"
-#include "jellyfin/jf.h"
-#include "jellyfin/jf_pcm.h"
+#include "library.h"
+#include "plex/plex.h"
+#include "plex/plex_pcm.h"
+#include "playback_state.h"
 #include "radio/cover.h"
 #include "radio/game.h"
 #include "radio/passthru.h"
 
-#define MAXT  4096                  // tracks
 #define MAXQ  64                    // play queue
+#define MAX_CATALOG_TRACKS ((INT_MAX - MAXQ) / 2)  // Up Next can include an album and the full play order
 #define PKT   512                   // frames per push
 #define HIGH  (RATE * 8 / 10)       // keep ~0.8 s queued for the radio
 
@@ -65,11 +68,11 @@ static void load_settings(void) {
     FILE *f = fopen(CFG_RADIO, "r");
     if (!f) {
         if ((f = fopen(CFG_RADIO, "w"))) {
-            fputs("# " APP_NAME " settings. The server is set in jellyfin.txt.\n"
+            fputs("# " APP_NAME " settings. The server is set in plex.txt.\n"
                   "shuffle=1\n"
                   "# track_notify=1: a notification for every song\n"
                   "track_notify=0\n"
-                  "# station=vault: " APP_NAME " is its own station on the wheel (The Vault's slot); tuned: plays over any station\n"
+                  "# The Vault is the reserved Plex station; station=tuned is not supported in this build\n"
                   "station=vault\n", f);
             fclose(f);
         }
@@ -82,7 +85,12 @@ static void load_settings(void) {
         else if (!strncmp(l, "mode=", 5)) g_mode_car = strncmp(l + 5, "always", 6) != 0;
         else if (!strncmp(l, "track_notify=", 13)) g_track_notify = atoi(l + 13) != 0;
         else if (!strncmp(l, "attach_after=", 13)) g_attach_after = atoi(l + 13);
-        else if (!strncmp(l, "station=", 8)) g_station_mode = strncmp(l + 8, "tuned", 5) != 0;
+        else if (!strncmp(l, "station=", 8)) {
+            const char *v = l + 8;
+            while (*v == ' ' || *v == '\t') ++v;
+            size_t n = strcspn(v, " \t\r\n#");
+            g_station_mode = n == 5 && !memcmp(v, "vault", 5);
+        }
     }
     fclose(f);
 }
@@ -101,41 +109,90 @@ static void save_shuffle(void) {   // rewrites the shuffle= line, keeps the rest
 }
 
 // ---------------- the library ----------------
-struct track { char id[40], album[40]; char *label; int secs; };   // label: "Artist - Title"
 static struct track *g_t;
 static int g_nt;
-static int g_jf_ok;                 // the server answered
+static int g_server_ok;                 // the server answered
+static struct library g_library;
 
-struct load_ctx { struct track *t; int n, max; };
-static int add_cb(const jf_item *it, void *ud) {
-    struct load_ctx *c = ud;
-    if (c->n >= c->max) return 1;
-    char label[330];
-    if (it->artist[0]) snprintf(label, sizeof label, "%s - %s", it->artist, it->name);
-    else snprintf(label, sizeof label, "%s", it->name[0] ? it->name : it->id);
-    for (char *q = label; *q; q++) if (*q == '\n' || *q == '\r' || *q == '\t') *q = ' ';
-    struct track *t = &c->t[c->n];
-    snprintf(t->id, sizeof t->id, "%s", it->id);
-    snprintf(t->album, sizeof t->album, "%s", it->album_id);
-    t->label = strdup(label);
-    t->secs = it->secs;
-    if (t->label) c->n++;
+struct load_ctx {
+    struct track *t;
+    int n, capacity, failed;
+    int *order;                     // normal and album order, each n entries
+};
+
+static void free_tracks(struct track *tracks, int n) {
+    for (int i = 0; i < n; i++) track_clear(&tracks[i]);
+    free(tracks);
+}
+
+static int grow_tracks(struct load_ctx *c) {
+    if (c->capacity >= MAX_CATALOG_TRACKS) return -1;
+    size_t capacity = c->capacity ? (size_t)c->capacity + (size_t)c->capacity / 2 : 256;
+    if (capacity > MAX_CATALOG_TRACKS) capacity = MAX_CATALOG_TRACKS;
+    if (capacity > SIZE_MAX / sizeof *c->t) return -1;
+    struct track *t = realloc(c->t, capacity * sizeof *t);
+    if (!t) return -1;
+    c->t = t;
+    c->capacity = (int)capacity;
     return 0;
 }
-// the track list from the server into out; returns the count, or -1 (not configured / failed)
-static int load_library(struct track *out) {
-    int r = jf_config_load(CFG_JELLYFIN, L);
-    if (r <= 0) return -1;
-    if (jf_connect()) return -1;
-    struct load_ctx c = { out, 0, MAXT };
-    if (jf_list_audio(add_cb, &c, MAXT) < 0) return -1;
-    L("jellyfin: %d tracks", c.n);
-    return c.n;
+
+static int add_cb(const plex_item *it, void *ud) {
+    struct load_ctx *c = ud;
+    if ((c->n == c->capacity && grow_tracks(c)) || track_init(&c->t[c->n], it)) {
+        c->failed = 1;
+        return 1;
+    }
+    c->n++;
+    return 0;
+}
+// Build the track list and its two orders before changing the active catalog.
+static int load_library(struct load_ctx *c) {
+    int r = plex_config_load(CFG_PLEX, L);
+    if (r > 0 && !plex_connect() && plex_list_audio(add_cb, c, MAX_CATALOG_TRACKS) >= 0 &&
+        !c->failed && c->n && (size_t)c->n <= SIZE_MAX / (2 * sizeof *c->order)) {
+        c->order = malloc((size_t)c->n * 2 * sizeof *c->order);
+        if (c->order) {
+            struct track *exact = realloc(c->t, (size_t)c->n * sizeof *c->t);
+            if (exact) { c->t = exact; c->capacity = c->n; }
+            plex_config_accept();
+            L("plex: %d tracks", c->n);
+            return 0;
+        }
+        c->failed = 1;
+    }
+    if (c->failed) L("plex: insufficient memory for the selected catalog");
+    free_tracks(c->t, c->n);
+    *c = (struct load_ctx){0};
+    plex_config_restore();
+    return -1;
 }
 
 // ---------------- play order and queue ----------------
-static int g_ord[MAXT], g_pos;      // g_ord[g_pos] = the track in order; shuffle off = library order
+static int *g_ord, *g_album, g_pos; // g_ord owns the two play orders
 static int g_q[MAXQ], g_nq, g_override = -1, g_cur;
+static int g_album_count, g_album_pos; // ordered album, separate from the manual queue
+static void end_album(void) { g_album_count = g_album_pos = 0; }
+static int album_remaining(void) { return g_album_count ? g_album_count - g_album_pos - 1 : 0; }
+static int take_track(void) {
+    int i = g_override >= 0 ? g_override : g_album_count ? g_album[g_album_pos] : g_ord[g_pos];
+    g_override = -1;
+    return i;
+}
+static void advance_order(int command) {
+    if (g_album_count) {
+        if (command == C_PREV) {
+            if (g_album_pos > 0) --g_album_pos;
+            g_override = g_album[g_album_pos];
+            return;
+        }
+        if (g_album_pos + 1 < g_album_count) { g_override = g_album[++g_album_pos]; return; }
+        end_album();
+    }
+    if (command == C_PREV) { if (g_cur == g_ord[g_pos]) g_pos = (g_pos + g_nt - 1) % g_nt; }
+    else if (g_nq) { g_override = g_q[0]; memmove(g_q, g_q + 1, (size_t)(g_nq - 1) * sizeof g_q[0]); --g_nq; }
+    else if (g_nt) g_pos = (g_pos + 1) % g_nt;
+}
 static void set_order(int shuffle, int keep) {   // keep = track to stay at g_pos, -1 = none
     for (int k = 0; k < g_nt; k++) g_ord[k] = k;
     if (shuffle) {
@@ -143,26 +200,27 @@ static void set_order(int shuffle, int keep) {   // keep = track to stay at g_po
         if (keep >= 0) for (int k = 0; k < g_nt; k++) if (g_ord[k] == keep) { g_ord[k] = g_ord[g_pos]; g_ord[g_pos] = keep; break; }
     } else if (keep >= 0) g_pos = keep;
 }
-static void update_label(void);
 static void toggle_shuffle(void) {
     g_shuffle = !g_shuffle;
     if (g_nt) set_order(g_shuffle, g_ord[g_pos]);
     save_shuffle();
-    update_label();
     L("shuffle %s", g_shuffle ? "on (reshuffled)" : "off (library order)");
     if (g_track_notify) notify(g_shuffle ? "Shuffle on" : "Shuffle off");
 }
-// "reload": the library again; the playing track and the queue are kept (matched by item id). Old labels are
-// leaked on purpose: a reply may be using one. Returns 0 ok.
+// "reload": keep the playing track and queue matched by item ID. Replies and
+// playback run on this thread. The open stream already copied the track ID.
 static int reload_library(void) {
-    struct track *nt = calloc(MAXT, sizeof *nt);
-    if (!nt) return -1;
-    int n = load_library(nt);
-    if (n <= 0) { free(nt); notify("%s: refresh failed (see radio.log)", APP_NAME); return -1; }
+    struct load_ctx load = {0};
+    if (load_library(&load)) { notify("%s: refresh failed (see radio.log)", APP_NAME); return -1; }
+    struct track *nt = load.t;
+    int n = load.n;
+    int was_album = g_album_count != 0;
+    int map_resume = g_nt && g_pos >= 0 && g_pos < g_nt ? g_ord[g_pos] : -1;
     int map_cur = -1;
     #define REMAP(i) do { int o_ = (i), r_ = -1; if (o_ >= 0 && o_ < g_nt) for (int k_ = 0; k_ < n; k_++) \
-        if (!strcmp(nt[k_].id, g_t[o_].id)) { r_ = k_; break; } (i) = r_; } while (0)
+        if (!strcmp(nt[k_].item.id, g_t[o_].item.id)) { r_ = k_; break; } (i) = r_; } while (0)
     map_cur = g_cur; REMAP(map_cur);
+    REMAP(map_resume);
     int q = 0;
     for (int k = 0; k < g_nq; k++) { int i = g_q[k]; REMAP(i); if (i >= 0) g_q[q++] = i; }
     g_nq = q;
@@ -170,11 +228,18 @@ static int reload_library(void) {
     #undef REMAP
     struct track *old = g_t;
     int was = g_nt;
-    g_t = nt; g_nt = n; g_jf_ok = 1;
-    free(old);
+    g_t = nt; g_nt = n; g_server_ok = 1;
+    free(g_ord);
+    g_ord = load.order;
+    g_album = g_ord + g_nt;
+    if (library_rebuild(&g_library, g_t, g_nt)) L("plex: some library groups could not be indexed");
+    free_tracks(old, was);
     if (map_cur >= 0) g_cur = map_cur; else if (g_cur >= g_nt) g_cur = 0;
     if (g_pos >= g_nt) g_pos = 0;
-    set_order(g_shuffle, map_cur);
+    // The current stream keeps playing. A refreshed catalog ends the album
+    // context, preserving its normal continuation anchor and manual queue by ID.
+    end_album();
+    set_order(g_shuffle, was_album ? map_resume : map_cur);
     L("reload: %d -> %d tracks, playing track %d", was, n, map_cur);
     notify("%s: %d tracks", APP_NAME, n);
     return 0;
@@ -186,39 +251,33 @@ static long g_lastq;                // frames still queued at the last check
 static int g_user_pause, g_paused, g_active, g_game_ok;
 static char g_title[330];
 static uint64_t g_station;
-static int g_cover;
 static double g_start;
 static int g_played, g_errors;
+static int g_cover_enabled, g_cover_pending;
+static uint8_t g_cover_pixels[COVER_IMAGE_BYTES];
 
-// The station's wheel label: APP_NAME / title / artist, an empty line, the controls with the game's button glyphs.
-static void cut_utf8(char *d, size_t cap, const char *s, size_t n) {   // first n bytes of s (UTF-8 safe), '~' -> '-'
-    if (n > cap - 1) n = cap - 1;
-    if (n < strlen(s)) while (n && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
-    else n = strlen(s);
-    for (size_t i = 0; i < n; i++) d[i] = s[i] == '~' ? '-' : s[i];
-    d[n] = 0;
+static void queue_cover(const struct track *track) {
+    char primary[COVER_URL_CAP], fallback[COVER_URL_CAP];
+    if (!g_cover_enabled) return;
+    plex_image_url(track->item.id, 256, primary, sizeof primary);
+    plex_image_url(track->item.album_id, 256, fallback, sizeof fallback);
+    g_cover_pending = cover_request(primary, fallback, plex_headers()) ? -1 : 0;
 }
-static void update_label(void) {
-    if (!g_station) return;
-    char ctl[112], art[192], tit[192], lbl[256];
-    snprintf(ctl, sizeof ctl, "~n~~n~~INPUT_SCRIPT_LT~ ~INPUT_SCRIPT_RT~ Skip   ~INPUT_SCRIPT_LS~ Shuffle: %s",
-             g_shuffle ? "On" : "Off");
-    const char *sep = strstr(g_title, " - ");
-    size_t room = 191 - strlen(APP_NAME "~n~~n~") - strlen(ctl), an = sep ? (size_t)(sep - g_title) : 0;
-    const char *ti = sep ? sep + 3 : g_title;
-    size_t tn = strlen(ti);
-    if (tn + an > room) {                      // share the room: the artist gets at most half
-        size_t ta = room - (an < room / 2 ? an : room / 2);
-        if (ta > tn) ta = tn;
-        if (an > room - ta) an = room - ta;
-        tn = ta;
+
+static void update_cover(void) {
+    if (!g_cover_enabled) return;
+    int result = cover_take(g_cover_pixels);
+    if (result) g_cover_pending = result;
+    if (!g_active || !g_cover_pending) return;
+    int applied = game_cover_set(g_cover_pending > 0 ? g_cover_pixels : NULL);
+    if (applied < 0) {
+        g_cover_enabled = 0;
+        g_cover_pending = 0;
+        L("cover: texture check failed; wheel art disabled for this session");
+    } else if (applied || g_cover_pending < 0) {
+        if (applied && g_cover_pending > 0) L("cover: track artwork applied to The Vault");
+        g_cover_pending = 0;
     }
-    cut_utf8(tit, sizeof tit, ti, tn);
-    cut_utf8(art, sizeof art, g_title, an);
-    if (!g_title[0]) snprintf(lbl, sizeof lbl, "%s%s", APP_NAME, ctl);
-    else if (art[0]) snprintf(lbl, sizeof lbl, "%s~n~%s~n~%s%s", APP_NAME, tit, art, ctl);
-    else snprintf(lbl, sizeof lbl, "%s~n~%s%s", APP_NAME, tit, ctl);
-    game_station_label(lbl);
 }
 
 static void write_nowplaying(const char *s) {
@@ -238,6 +297,33 @@ static void apply_pause(void) {
 static int g_ctl = -1;
 static double g_cmd_t;
 
+static int select_track(int i) {
+    if (i < 0 || i >= g_nt) return C_NONE;
+    for (int k = 0; k < g_album_count; ++k) if (g_album[k] == i) {
+        g_album_pos = k; g_override = i;
+        L("play album track %d (%d/%d)", i, k + 1, g_album_count);
+        return C_JUMP;
+    }
+    end_album();
+    for (int k = 0; k < g_nt; k++) if (g_ord[k] == i) { g_pos = k; break; }
+    g_override = i;
+    L("play track %d", i);
+    return C_JUMP;
+}
+static int play_album(const char *args) {
+    int n = library_album_tracks(&g_library, args, g_album, g_nt);
+    if (n <= 0) return C_NONE;
+    g_album_count = n; g_album_pos = 0; g_override = g_album[0];
+    g_user_pause = 0;
+    apply_pause();
+    L("play album: %d ordered tracks; manual queue preserved (%d)", n, g_nq);
+    return C_JUMP;
+}
+static void enqueue_track(int i) {
+    if (i < 0 || i >= g_nt || g_nq == MAXQ) return;
+    g_q[g_nq++] = i;
+    notify("Queued: %.80s", g_t[i].label);
+}
 static int do_cmd(const char *c) {
     if (!strncmp(c, "mode", 4)) {   // accepted for compatibility: the radio plays only where the game's radio does
         const char *m = c + 4; while (*m == ' ') m++;
@@ -249,25 +335,18 @@ static int do_cmd(const char *c) {
     if (!strncmp(c, "playq ", 6)) {
         int j = atoi(c + 6);
         if (j < 0 || j >= g_nq) return C_NONE;
+        end_album();
         g_override = g_q[j];
         memmove(g_q, g_q + j + 1, (size_t)(g_nq - j - 1) * sizeof g_q[0]);
         g_nq -= j + 1;
         L("play queue entry %d: track %d", j, g_override);
         return C_JUMP;
     }
-    if (!strncmp(c, "play ", 5)) {
-        int i = atoi(c + 5);
-        if (i < 0 || i >= g_nt) return C_NONE;
-        for (int k = 0; k < g_nt; k++) if (g_ord[k] == i) { g_pos = k; break; }
-        g_override = i;
-        L("play track %d", i);
-        return C_JUMP;
-    }
-    if (!strncmp(c, "enqueue ", 8)) {
-        int i = atoi(c + 8);
-        if (i >= 0 && i < g_nt && g_nq < MAXQ) { g_q[g_nq++] = i; notify("Queued: %.80s", g_t[i].label); }
-        return C_NONE;
-    }
+    if (!strncmp(c, "play ", 5)) return select_track(atoi(c + 5));
+    if (!strncmp(c, "bplayalbum ", 11)) return play_album(c + 11);
+    if (!strncmp(c, "bplay ", 6)) return select_track(library_pick(&g_library, c + 6));
+    if (!strncmp(c, "enqueue ", 8)) { enqueue_track(atoi(c + 8)); return C_NONE; }
+    if (!strncmp(c, "bqueue ", 7)) { enqueue_track(library_pick(&g_library, c + 7)); return C_NONE; }
     if (!strncmp(c, "reload", 6)) { reload_library(); return C_NONE; }
     if (!strncmp(c, "next", 4)) return C_NEXT;
     if (!strncmp(c, "prev", 4)) return C_PREV;
@@ -282,22 +361,25 @@ static const char *label_of(int i) { return i >= 0 && i < g_nt ? g_t[i].label : 
 
 static int list_reply(const char *c, char *a, size_t an) {
     if (c[0] == 'n') {              // np
-        int el = (int)((g_outf - g_lastq) / RATE), tot = g_nt ? g_t[g_cur].secs : 0;
+        int el = (int)((g_outf - g_lastq) / RATE), tot = g_nt ? g_t[g_cur].item.secs : 0;
         if (el < 0) el = 0;
         if (tot > 0 && el > tot) el = tot;
         return snprintf(a, an, "%d %d %s %d/%d vol %d sh %d q %d %s", tot > 0 ? el : -1, tot > 0 ? tot : -1,
-                        g_paused ? "paused" : "playing", g_nt ? g_cur + 1 : 0, g_nt, g_volume, g_shuffle, g_nq, g_title);
+                        ff_playback_state(g_paused, g_active), g_nt ? g_cur + 1 : 0, g_nt, g_volume, g_shuffle, g_nq, g_title);
     }
     int up = c[0] == 'u', off = 0, n = 8;
     sscanf(c + (up ? 6 : 3), "%d %d", &off, &n);
     if (n > 12) n = 12;
-    int total = up ? g_nq + (g_nt > 1 ? g_nt - 1 : 0) : g_nt;
+    int album_left = up ? album_remaining() : 0;
+    int total = up ? album_left + g_nq + (g_nt > 1 ? g_nt - 1 : 0) : g_nt;
     int m = snprintf(a, an, "%d", total);
-    for (int k = off; k >= 0 && k < off + n && k < total; k++) {
-        int isq = up && k < g_nq, idx = isq ? g_q[k] : up ? g_ord[(g_pos + 1 + (k - g_nq)) % g_nt] : k;
+    for (int k = off; k >= 0 && k < total && k - off < n; k++) {
+        int rest = k - album_left, isq = up && rest >= 0 && rest < g_nq;
+        int idx = up && k < album_left ? g_album[g_album_pos + 1 + k] :
+                  isq ? g_q[rest] : up ? g_ord[(g_pos + 1 + rest - g_nq) % g_nt] : k;
         char t[64];
         snprintf(t, sizeof t, "%s", label_of(idx));
-        m += snprintf(a + m, an - (size_t)m, "\n%c%d\t%s", isq ? 'q' : 'o', isq ? k : idx, t);
+        m += snprintf(a + m, an - (size_t)m, "\n%c%d\t%s", isq ? 'q' : 'o', isq ? rest : idx, t);
         if ((size_t)m >= an - 1) { m = (int)an - 1; break; }
     }
     return m;
@@ -315,10 +397,10 @@ static int diag(char *d, size_t n) {
         "radio feed: %s, buffered %.2f s\n"
         "tracks played: %d\n"
         "errors: %d\n",
-        APP_NAME, APP_VERSION, now_s() - g_start, g_paused ? "paused" : "playing",
+        APP_NAME, APP_VERSION, now_s() - g_start, ff_playback_state(g_paused, g_active),
         g_nt ? g_cur + 1 : 0, g_nt, g_title,
-        g_nt, g_jf_ok ? "ok" : "not reached", g_shuffle, g_nq,
-        (int)game_pid(), g_game_ok ? "attached" : "waiting", g_station ? "The Vault" : "tuned",
+        g_nt, g_server_ok ? "ok" : "not reached", g_shuffle, g_nq,
+        (int)game_pid(), g_game_ok ? "attached" : "waiting", g_station ? "The Vault" : "unbound",
         g_active ? "active" : "idle", pt_buffered() / (double)RATE,
         g_played, g_errors);
 }
@@ -334,13 +416,17 @@ static int poll_cmd(void) {
            (n = recvfrom(g_ctl, c, sizeof c - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
         c[n] = 0;
         while (n && (c[n - 1] == '\n' || c[n - 1] == '\r')) c[--n] = 0;
-        if (strncmp(c, "np", 2) && strncmp(c, "status", 6)) L("ctl: %s", c);   // np / status come every second
+        if (strncmp(c, "np", 2) && strncmp(c, "status", 6) && strncmp(c, "search ", 7))
+            L("ctl: %s", c);   // omit frequent polls and private search text
         char a[1400];
         int m = -1;
         if (!strncmp(c, "status", 6))
-            m = snprintf(a, sizeof a, "%s %d/%d vol %d mode %s %s", g_paused ? "paused" : "playing",
+            m = snprintf(a, sizeof a, "%s %d/%d vol %d mode %s %s", ff_playback_state(g_paused, g_active),
                          g_nt ? g_cur + 1 : 0, g_nt, g_volume, g_mode_car ? "car" : "always", g_title);
         else if (!strncmp(c, "np", 2) || !strncmp(c, "upnext", 6) || !strncmp(c, "lib", 3)) m = list_reply(c, a, sizeof a);
+        else if (!strncmp(c, "browse ", 7)) m = library_reply(&g_library, c + 7, a, sizeof a);
+        else if (!strncmp(c, "jump ", 5)) m = library_jump_reply(&g_library, c + 5, a, sizeof a);
+        else if (!strncmp(c, "search ", 7)) m = library_search_reply(&g_library, c + 7, a, sizeof a);
         else if (!strncmp(c, "diag", 4)) m = diag(a, sizeof a);
         if (m >= 0) {
             if (m > (int)sizeof a - 1) m = (int)sizeof a - 1;
@@ -364,20 +450,12 @@ static int poll_cmd(void) {
 }
 
 // ---------------- the game ----------------
-static double g_pad_t, g_feed_t, g_alive_t;
+static double g_feed_t, g_alive_t, g_wheel_t;
 static int poll_game(void) {
     double t = now_s();
     if (g_game_ok && t - g_alive_t >= 5.0) {
         g_alive_t = t;
         if (!game_alive()) { L("game: the process is gone"); return C_GONE; }
-    }
-    if (g_game_ok && g_station && t - g_pad_t >= 0.05) {
-        g_pad_t = t;
-        game_live_tick();
-        int w = game_wheel_pad();
-        if (w == 1) { L("wheel: R2, next"); return C_NEXT; }
-        if (w == -1) { L("wheel: L2, previous"); return C_PREV; }
-        if (w == 2) toggle_shuffle();
     }
     if (t - g_feed_t >= 0.25) {
         g_feed_t = t;
@@ -386,6 +464,15 @@ static int poll_game(void) {
             g_active = a;
             L("radio feed %s", a ? "on (station playing)" : "off (station not streaming)");
             if (a && g_track_notify && g_title[0]) notify("\xe2\x99\xaa %s", g_title);
+        }
+        update_cover();
+    }
+    if (g_nt && t - g_wheel_t >= 0.035) {
+        g_wheel_t = t;
+        int skip = game_wheel_pad();
+        if (skip == 1 || skip == -1) {
+            L("wheel: %s", skip == 1 ? "R2 next" : "L2 previous");
+            return skip == 1 ? C_NEXT : C_PREV;
         }
     }
     return C_NONE;
@@ -408,33 +495,32 @@ static int play(int i) {
     struct track *t = &g_t[i];
     char why[160];
     snprintf(g_title, sizeof g_title, "%s", t->label);
-    update_label();
     g_outf = 0; g_lastq = 0;
-    jf_pcm *p = jf_pcm_open(t->id, RATE, why, sizeof why);
+    plex_pcm *p = plex_pcm_open(t->item.id, RATE, why, sizeof why);
     if (!p) {
         g_errors++;
-        L("track %d (%s): cannot open: %s", i, t->id, why);
+        L("track %d (%s): cannot open: %s", i, t->item.id, why);
         for (int k = 0; k < 10; k++) { int c = poll_cmd(); if (!c) c = poll_game(); if (c) return c; usleep(50000); }
         return C_NEXT;
     }
     int rate, ch;
-    jf_pcm_format(p, &rate, &ch);
+    plex_pcm_format(p, &rate, &ch);
     g_played++;
-    L("playing track %d %s (%d Hz, %d ch from the server, %d s)", i, t->id, rate, ch, t->secs);
+    L("playing track %d %s (%d Hz, %d ch from the server, %d s)", i, t->item.id, rate, ch, t->item.secs);
+    queue_cover(t);
     if (!g_paused) write_nowplaying(g_title);
-    if (g_cover) cover_track(t->id, t->album);
     if (g_track_notify && pt_active()) notify("\xe2\x99\xaa %s", g_title);
     static int16_t buf[PKT * 2];
     int cmd = C_NONE;
     for (;;) {
         if ((cmd = wait_room())) break;
-        long k = jf_pcm_read(p, buf, PKT);
+        long k = plex_pcm_read(p, buf, PKT);
         if (k < 0) { g_errors++; L("track %d: stream error", i); break; }
         if (k == 0) break;
         pt_push(buf, (int)k);
         g_outf += k;
     }
-    jf_pcm_close(p);
+    plex_pcm_close(p);
     return cmd;
 }
 
@@ -456,6 +542,7 @@ int main(void) {
     { struct stat st; if (stat(DATA_DIR, &st) && !stat(OLD_DATA_DIR, &st)) rename(OLD_DATA_DIR, DATA_DIR); }   // (settings from before 0.1)
     mkdir(DATA_DIR, 0777);
     g_start = now_s();
+    g_library.revision = (int)((uint64_t)(g_start * 1000.0) & 0x3fffffffu);
 
     // single instance: whoever holds 127.0.0.1:9118 is the radio
     int lock = socket(AF_INET, SOCK_DGRAM, 0);
@@ -468,6 +555,8 @@ int main(void) {
 
     g_logf = fopen(LOG_FILE, "w");
     L("%s %s", APP_NAME, APP_VERSION);
+    L("%s on reserved The Vault; phone and native wheel track controls", APP_NAME);
+    L("wheel artwork: guarded Vault texture only; native names and events");
 
     g_ctl = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in ca;
@@ -475,24 +564,36 @@ int main(void) {
     ca.sin_family = AF_INET;
     ca.sin_port = htons(CTL_PORT);
     ca.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(g_ctl, (struct sockaddr *)&ca, sizeof ca)) {
-        ca.sin_port = htons(CTL_PORT_ALT);
-        if (bind(g_ctl, (struct sockaddr *)&ca, sizeof ca)) { L("control ports %d / %d busy: cmd.txt only", CTL_PORT, CTL_PORT_ALT); close(g_ctl); g_ctl = -1; }
-        else L("control port %d busy: using %d", CTL_PORT, CTL_PORT_ALT);
+    if (g_ctl < 0 || bind(g_ctl, (struct sockaddr *)&ca, sizeof ca)) {
+        L("control port %d unavailable: refusing startup before game access", CTL_PORT);
+        notify("%s: control port %d unavailable; radio was not started", APP_NAME, CTL_PORT);
+        if (g_ctl >= 0) close(g_ctl);
+        return 1;
     }
 
     load_settings();
+    if (!g_station_mode) {
+        L("unsupported station setting: set station=vault in radio.txt; refusing game access");
+        notify("%s: set station=vault in /data/fruityfish/radio.txt; radio was not started", APP_NAME);
+        return 1;
+    }
     srand((unsigned)time(NULL));
-    g_t = calloc(MAXT, sizeof *g_t);
-    if (!g_t) { L("out of memory"); return 1; }
-    int n = load_library(g_t);
-    if (n > 0) { g_nt = n; g_jf_ok = 1; }   // (the count goes in the radio wheel notification: this runs at the game's launch)
-    else notify("%s: no tracks - set url and api_key in %s", APP_NAME, CFG_JELLYFIN);
+    struct load_ctx load = {0};
+    if (!load_library(&load)) {
+        g_t = load.t; g_nt = load.n; g_server_ok = 1;
+        g_ord = load.order;
+        g_album = g_ord + g_nt;
+        if (library_rebuild(&g_library, g_t, g_nt)) L("plex: some library groups could not be indexed");
+    }
+    else notify("%s: no tracks - set url and token in %s", APP_NAME, CFG_PLEX);
     set_order(g_shuffle, -1);
 
     // the game: wait for it, still taking commands (a "stop" lets a new copy take over)
     L("waiting for the game");
-    while (game_attach(L)) {
+    for (;;) {
+        int attached = game_attach(L);
+        if (!attached) break;
+        if (attached < -1) { notify("%s: unsupported or unreadable GTA content version; requires 01.002.001", APP_NAME); return 1; }
         for (int w = 0; w < 50; w++) { if (poll_cmd() == C_STOP) { L("stopped"); return 0; } usleep(100000); }
     }
     g_game_ok = 1;
@@ -511,35 +612,36 @@ int main(void) {
             if (!game_alive()) { L("game: gone before attaching"); return 0; }
         }
     }
-    if (g_station_mode) g_station = game_station_setup();
-    if (g_station) {
-        pt_only(g_station);         // before the feed starts, so no other station is ever fed
-        if (cover_start(L) == 0) g_cover = 1;
-        update_label();
-        notify("%s is on the radio wheel \xc2\xb7 %d tracks", APP_NAME, g_nt);
-    } else { L("output: over whichever station is tuned"); if (g_nt) notify("%s: %d tracks, over the tuned station", APP_NAME, g_nt); }
+    g_station = game_station_setup();
+    if (!g_station) {
+        L("The Vault could not be uniquely identified: refusing PCM output; no other station will be used");
+        notify("%s: The Vault is missing, ambiguous or unreadable; radio was not started", APP_NAME);
+        return 1;
+    }
+    pt_only(g_station);
+    notify("%s: Plex on The Vault \xc2\xb7 %d tracks; use phone controls", APP_NAME, g_nt);
     if (pt_start(game_pid(), L)) { notify("%s: the radio feed could not start", APP_NAME); return 1; }
+    g_cover_enabled = cover_start() == 0;
+    if (!g_cover_enabled) L("cover: worker unavailable; using stock wheel art");
     L("output: the game's radio, pid %d", (int)game_pid());
 
     int c = C_NONE;
     for (;;) {
         if (!g_nt && (c = idle())) break;
-        int i = g_override >= 0 ? g_override : g_ord[g_pos];
-        g_override = -1;
+        int i = take_track();
         g_cur = i;
         c = play(i);
         if (c == C_STOP || c == C_GONE) break;
         if (c == C_NEXT || c == C_PREV || c == C_JUMP) pt_flush();
         if (c == C_JUMP) continue;
-        if (c == C_PREV) { if (i == g_ord[g_pos]) g_pos = (g_pos + g_nt - 1) % g_nt; }
-        else if (g_nq) { g_override = g_q[0]; memmove(g_q, g_q + 1, (size_t)(g_nq - 1) * sizeof g_q[0]); g_nq--; }
-        else g_pos = (g_pos + 1) % g_nt;
+        advance_order(c);
     }
+    pt_stop();
     pt_flush();
+    if (c != C_GONE && g_cover_enabled) game_cover_set(NULL);
+    cover_stop();
     if (c == C_GONE) { L("game exited: stopping"); return 0; }   // nothing to restore in a dead process
     pt_pause(1);
-    if (g_cover) cover_stop();
-    if (g_station) game_station_restore();
     notify("%s stopped", APP_NAME);
     L("stopped");
     return 0;

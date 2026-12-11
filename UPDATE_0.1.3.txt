@@ -1,0 +1,39 @@
+FruityFish Plex 0.1.3 - audio-only test build
+
+This is the newest build with the unsafe wheel-label implementation removed.
+Select THE VAULT on GTA's radio wheel. The phone app still shows track titles,
+artists, library, queue and playback controls.
+
+Removed completely from the game-facing source:
+  - Owning text-object string pointer replacement and image-BSS label buffers.
+  - Live-label event-queue mutation.
+  - Song-line code hook and its code cave.
+  - Custom wheel-artwork thread and texture writes.
+The station uses its native label and artwork. The radio worker now stops and
+joins on exit. The previous page-copy and checked-ring safeguards remain.
+
+Install using Cyberduck, with GTA CLOSED:
+1. Extract FruityFish-Plex-0.1.3.zip on your PC.
+2. Upload upload/data/fruitbasket/apps/fruityfish/* to
+   /data/fruitbasket/apps/fruityfish/ on your PS5.
+3. Upload upload/data/fruitbasket/apps/fruityfish_radio/* to
+   /data/fruitbasket/apps/fruityfish_radio/ on your PS5.
+4. Both folders already have correctly named app.elf and app.json files.
+   Keep your existing /data/fruityfish/plex.txt and radio.txt.
+5. Restart the PS5 and restore your usual homebrew/FruitBasket setup before
+   testing. This clears the old resident payload and old game hooks. Preserve
+   FruitBasket's crash guard; do not bypass it in the current crashed session.
+6. Load story mode, select a song in FruityFish, then tune THE VAULT in a
+   running car. The phone displays Waiting for car radio until a feed exists.
+
+Supported: GTA VI PPSA38500 contentVersion 01.002.001, FruitBasket v0.1.
+
+This build has passed desktop regression tests and native PS5 cross-compilation.
+It has NOT been tested on a PS5. Version 0.1.2 did crash on your console; its
+log recorded 52 audio chunks (3.1 seconds) before GTA exited. No fault registers
+or crash stack were retained, so removing these risky paths does not prove that
+all possible crashes are fixed. Stop testing if it crashes again and retain
+/data/fruityfish/radio.log and /data/fruitbasket/phoned/phoned.log.
+
+The ZIP contains the exact upload tree, hashes, licenses and corresponding source.
+It contains no Plex credentials. No console files were changed by preparing it.

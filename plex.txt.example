@@ -1,0 +1,10 @@
+# Copy to /data/fruityfish/plex.txt on the PS5 and fill in your own values.
+url=http://192.168.1.10:32400
+token=
+# Optional numeric music-library section; blank selects all music sections.
+section_id=
+# Optional playlist: exact name, or its numeric ID. Prefer one selector.
+playlist=
+playlist_id=
+# Maximum tracks, 0 = full library or playlist.
+limit=0

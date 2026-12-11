@@ -3,26 +3,23 @@
 #pragma once
 
 #ifndef APP_NAME
-#define APP_NAME "FruityFish"          // the Makefile passes -DAPP_NAME from its APP_NAME variable
+#define APP_NAME "Plexify"             // the Makefile passes -DAPP_NAME from its APP_NAME variable
 #endif
-#define APP_VERSION "0.1"
+#define APP_VERSION "0.1.12-plex"
 
 // Console paths. FruitBasket installs the ELF to /data/fruitbasket/apps/fruityfish_radio/. The data folder was
 // /data/gta6-fm before 0.1 (the radio this payload replaces): moved here at start (OLD_DATA_DIR).
 #define DATA_DIR      "/data/fruityfish"
 #define OLD_DATA_DIR  "/data/gta6-fm"
 #define CFG_RADIO     DATA_DIR "/radio.txt"      // shuffle=, track_notify=, ...
-#define CFG_JELLYFIN  DATA_DIR "/jellyfin.txt"   // url=, api_key=, user=, playlist=, parent_id=, genre=, limit=
+#define CFG_PLEX      DATA_DIR "/plex.txt"       // url=, token=, section_id=, playlist=, playlist_id=, limit=
 #define LOG_FILE      DATA_DIR "/radio.log"
 #define NOWPLAYING    DATA_DIR "/nowplaying.txt"
 #define CMD_FILE      DATA_DIR "/cmd.txt"        // one command, read and deleted every 0.5 s
 #define FB_STOP       "/data/fruitbasket/apps/fruityfish_radio/stop"   // FruitBasket's uninstall: stop cleanly (as "stop")
-#define ICON_BACKUP   DATA_DIR "/vault_icon.bin" // the game's own wheel icon (64 KB BC7), restored on stop
-#define LABEL_STATE   DATA_DIR "/label.txt"      // pid, text object, its own string pointer (restore after a crash)
 
 // UDP ports (see PROTOCOL.md)
 #define CTL_PORT      9112                       // control, 0.0.0.0
-#define CTL_PORT_ALT  9122                       // control fallback when 9112 is taken
 #define LOCK_PORT     9118                       // single-instance lock, 127.0.0.1
 
 // Audio: what the game's radio decoder ring holds (docs: 48 kHz, int16, interleaved stereo)

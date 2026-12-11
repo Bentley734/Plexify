@@ -1,18 +1,12 @@
-// cover.c - album art on the radio wheel: for each track, fetch its picture (else its album's) from the Jellyfin
-// server, make it 256x256, encode it as BC7 and put it in The Vault's icon texture (game_icon_set). Runs in its own
-// thread so the audio never waits. (From GTA6-FM-jellyfin's cover.c, same author.)
-// Copyright (C) 2026 hadobedo. GPL-3.0-or-later (see LICENSE).
+// Album-art fetching and BC7 encoding. No game-memory or Plex configuration access.
+// Encoder/resizer from hadobedo's GPL FruityFish cover.c, copyright (C) 2026 hadobedo.
+// GPL-3.0-or-later (see LICENSE).
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-
+#include <time.h>
 #include "cover.h"
-#include "game.h"
-#include "../jellyfin/jf.h"
 #include "../net/net.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -21,16 +15,35 @@
 #define STBI_NO_STDIO
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
+#define STBI_MAX_DIMENSIONS 2048
 #include "../third_party/stb_image.h"
 
 #define N 256
-
-static void (*g_log)(const char *fmt, ...);
+#define MAX_IMAGE (4u * 1024u * 1024u)
+#define JOB_SECONDS 10.0
+struct job {
+    uint64_t seq;
+    char primary[COVER_URL_CAP], fallback[COVER_URL_CAP], headers[COVER_HEADERS_CAP];
+};
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
-static char g_want[40], g_want_album[40];   // the track whose cover is wanted, and its album
-static int g_seq, g_done_seq;
-static atomic_int g_quit, g_running;
+static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
 static pthread_t g_th;
+static int g_running, g_stopping, g_quit, g_pending, g_result;
+static uint64_t g_seq;
+static struct job g_job;
+static uint8_t g_image[COVER_IMAGE_BYTES];
+
+static double now_s(void) {
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + t.tv_nsec / 1e9;
+}
+static int current(uint64_t seq) {
+    pthread_mutex_lock(&g_mx);
+    int ok = g_running && !g_quit && seq == g_seq;
+    pthread_mutex_unlock(&g_mx);
+    return ok;
+}
+static int in_budget(uint64_t seq, double end) { return current(seq) && now_s() < end; }
 
 // ---- BC7 mode 6 (one subset, RGBA 7+7 bit endpoints with a p-bit each, 4-bit indices) ----
 static const int W4[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
@@ -114,39 +127,67 @@ static uint32_t swz(uint32_t x, uint32_t y) {
            ((x >> 2 & 1) << 5) | ((y >> 3 & 1) << 6) | ((x >> 3 & 1) << 7) | ((x >> 4 & 1) << 8) | ((x >> 5 & 1) << 9) |
            ((y >> 4 & 1) << 10) | ((y >> 5 & 1) << 11);
 }
-static void bc7_encode(const uint8_t *rgba, uint8_t *out) {   // N x N RGBA -> (N/4)^2 blocks in the texture's order
+static int bc7_encode(const uint8_t *rgba, uint8_t *out, uint64_t seq) {   // N x N RGBA -> (N/4)^2 blocks in the texture's order
     uint8_t px[16][4];
-    for (int by = 0; by < N / 4; by++)
+    for (int by = 0; by < N / 4; by++) {
+        if (!current(seq)) return -1;
         for (int bx = 0; bx < N / 4; bx++) {
             for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)
                 memcpy(px[y * 4 + x], rgba + ((by * 4 + y) * N + bx * 4 + x) * 4, 4);
             bc7_block(px, out + swz((uint32_t)bx, (uint32_t)by) * 16);
         }
+    }
+    return 0;
 }
 
-// ---- fetch + decode ----
-static uint8_t *get_image(const char *id, size_t *len) {
-    char u[1024];
-    uint8_t *b = NULL;
-    jf_image_url(id, N, u, sizeof u);
-    if (net_get(u, jf_headers(), &b, len, 4 << 20, NULL) == 0 && *len > 0) return b;
-    free(b);
-    return NULL;
+// Bounded body and total budget, with cancellation between transport reads.
+// The transport itself applies its connect/receive timeouts to an in-flight call.
+static uint8_t *get_image(const char *url, const struct job *j, double end, size_t *len) {
+    *len = 0;
+    if (!url[0] || !in_budget(j->seq, end)) return NULL;
+    net_stream *s = NULL;
+    if (net_open(url, j->headers, &s)) return NULL;
+    long long advertised = net_length(s);
+    if (advertised > MAX_IMAGE || !in_budget(j->seq, end)) { net_close(s); return NULL; }
+    size_t cap = 65536, used = 0;
+    uint8_t *data = malloc(cap), *result = NULL;
+    if (!data) { net_close(s); return NULL; }
+    while (in_budget(j->seq, end)) {
+        if (used == cap && cap < MAX_IMAGE) {
+            size_t next = cap * 2; if (next > MAX_IMAGE) next = MAX_IMAGE;
+            uint8_t *p = realloc(data, next);
+            if (!p) break;
+            data = p; cap = next;
+        }
+        uint8_t extra;
+        size_t room = cap - used, amount = room > 16384 ? 16384 : room;
+        // At the cap, one extra byte distinguishes exact-size EOF from overflow.
+        long n = net_read(s, amount ? data + used : &extra, amount ? amount : 1);
+        if (n < 0 || !in_budget(j->seq, end)) break;
+        if (!n) { if (used) { result = data; *len = used; } break; }
+        if (!amount || (size_t)n > amount) break;
+        used += (size_t)n;
+    }
+    net_close(s);
+    if (!result) free(data);
+    return result;
 }
-// cover of the track, else of its album -> N x N RGBA (centre square, bilinear)
-static int fetch(const char *id, const char *album, uint8_t *rgba) {
+
+static int fetch_one(const char *url, const struct job *j, double end, uint8_t *rgba) {
     size_t len = 0;
-    uint8_t *img = get_image(id, &len);
-    if (!img && album[0]) img = get_image(album, &len);
-    if (!img) return -2;
-    int w = 0, h = 0, n = 0;
-    uint8_t *px = stbi_load_from_memory(img, (int)len, &w, &h, &n, 4);
-    free(img);
-    if (!px || w < 1 || h < 1) { if (px) stbi_image_free(px); return -3; }
-    int s = w < h ? w : h, ox = (w - s) / 2, oy = (h - s) / 2;
-    for (int y = 0; y < N; y++)
+    uint8_t *image = get_image(url, j, end, &len);
+    if (!image) return -1;
+    int w = 0, h = 0, channels = 0;
+    uint8_t *px = stbi_load_from_memory(image, (int)len, &w, &h, &channels, 4);
+    free(image);
+    if (!px || w < 1 || h < 1 || w > 2048 || h > 2048 || !in_budget(j->seq, end)) {
+        stbi_image_free(px); return -1;
+    }
+    int side = w < h ? w : h, ox = (w - side) / 2, oy = (h - side) / 2;
+    for (int y = 0; y < N; y++) {
+        if (!in_budget(j->seq, end)) { stbi_image_free(px); return -1; }
         for (int x = 0; x < N; x++) {
-            float fx = (x + 0.5f) * s / N - 0.5f + ox, fy = (y + 0.5f) * s / N - 0.5f + oy;
+            float fx = (x + 0.5f) * side / N - 0.5f + ox, fy = (y + 0.5f) * side / N - 0.5f + oy;
             if (fx < 0) fx = 0;
             if (fy < 0) fy = 0;
             int x0 = (int)fx, y0 = (int)fy;
@@ -159,49 +200,103 @@ static int fetch(const char *id, const char *album, uint8_t *rgba) {
             }
             rgba[(y * N + x) * 4 + 3] = 255;
         }
+    }
     stbi_image_free(px);
     return 0;
 }
 
-static void *thread(void *arg) {
-    static uint8_t rgba[N * N * 4], bc7[N * N];
-    int tick = 0;
-    while (!atomic_load(&g_quit)) {
-        char id[40], album[40]; int seq;
+static void *worker(void *unused) {
+    (void)unused;
+    static uint8_t rgba[N * N * 4], bc7[COVER_IMAGE_BYTES];
+    for (;;) {
+        struct job j;
         pthread_mutex_lock(&g_mx);
-        seq = g_seq; memcpy(id, g_want, sizeof id); memcpy(album, g_want_album, sizeof album);
+        while (!g_quit && !g_pending) pthread_cond_wait(&g_cv, &g_mx);
+        if (g_quit) { pthread_mutex_unlock(&g_mx); break; }
+        j = g_job; g_pending = 0;
         pthread_mutex_unlock(&g_mx);
-        if (seq != g_done_seq && id[0]) {
-            g_done_seq = seq;
-            int r = fetch(id, album, rgba);
-            if (seq != g_seq) continue;                     // already skipped to another track
-            if (r == 0) { bc7_encode(rgba, bc7); game_icon_set(bc7); if (g_log) g_log("cover: album art on the wheel icon"); }
-            else { game_icon_set(NULL); if (g_log) g_log("cover: none for this track (%d): the game's icon", r); }
+        double end = now_s() + JOB_SECONDS;
+        int found = !fetch_one(j.primary, &j, end, rgba);
+        if (!found && j.fallback[0] && strcmp(j.primary, j.fallback) && in_budget(j.seq, end))
+            found = !fetch_one(j.fallback, &j, end, rgba);
+        if (found && bc7_encode(rgba, bc7, j.seq)) found = 0;
+        pthread_mutex_lock(&g_mx);
+        if (!g_quit && j.seq == g_seq) {
+            if (found) memcpy(g_image, bc7, sizeof g_image);
+            g_result = found ? 1 : -1;
         }
-        if (++tick >= 10) { tick = 0; game_icon_tick(); }
-        usleep(100000);
+        pthread_mutex_unlock(&g_mx);
+        memset(&j, 0, sizeof j);
     }
-    return arg;
+    return NULL;
 }
 
-int cover_start(void (*log)(const char *fmt, ...)) {
-    g_log = log;
-    atomic_store(&g_quit, 0);
-    if (pthread_create(&g_th, NULL, thread, NULL)) return -1;
-    atomic_store(&g_running, 1);
+int cover_start(void) {
+    pthread_mutex_lock(&g_mx);
+    if (g_stopping) { pthread_mutex_unlock(&g_mx); return -1; }
+    if (g_running) { pthread_mutex_unlock(&g_mx); return 0; }
+    g_quit = g_pending = g_result = 0;
+    memset(&g_job, 0, sizeof g_job);
+    ++g_seq;
+    int r = pthread_create(&g_th, NULL, worker, NULL);
+    if (!r) g_running = 1;
+    pthread_mutex_unlock(&g_mx);
+    return r ? -1 : 0;
+}
+
+static size_t bounded_len(const char *s, size_t cap) {
+    size_t n = 0;
+    while (n < cap && s[n]) n++;
+    return n;
+}
+
+int cover_request(const char *primary_url, const char *fallback_url, const char *headers) {
+    if (!primary_url) primary_url = "";
+    if (!fallback_url) fallback_url = "";
+    if (!headers) headers = "";
+    size_t a = bounded_len(primary_url, COVER_URL_CAP), b = bounded_len(fallback_url, COVER_URL_CAP);
+    size_t h = bounded_len(headers, COVER_HEADERS_CAP);
+    pthread_mutex_lock(&g_mx);
+    if (!g_running || g_stopping) { pthread_mutex_unlock(&g_mx); return -1; }
+    ++g_seq; g_pending = g_result = 0;
+    memset(&g_job, 0, sizeof g_job); // also invalidate an older track after a rejected new job
+    if ((!a && !b) || a == COVER_URL_CAP || b == COVER_URL_CAP || h == COVER_HEADERS_CAP) {
+        g_result = -1; pthread_mutex_unlock(&g_mx); return -1;
+    }
+    g_job.seq = g_seq;
+    memcpy(g_job.primary, primary_url, a + 1); memcpy(g_job.fallback, fallback_url, b + 1);
+    memcpy(g_job.headers, headers, h + 1);
+    g_pending = 1;
+    pthread_cond_signal(&g_cv);
+    pthread_mutex_unlock(&g_mx);
     return 0;
 }
-void cover_track(const char *item_id, const char *album_id) {
+
+int cover_take(uint8_t out[COVER_IMAGE_BYTES]) {
+    if (!out) return 0;
     pthread_mutex_lock(&g_mx);
-    snprintf(g_want, sizeof g_want, "%s", item_id);
-    snprintf(g_want_album, sizeof g_want_album, "%s", album_id ? album_id : "");
-    g_seq++;
+    int result = g_running && !g_stopping ? g_result : 0;
+    if (result > 0) memcpy(out, g_image, sizeof g_image);
+    g_result = 0;
     pthread_mutex_unlock(&g_mx);
+    return result;
 }
+
 void cover_stop(void) {
-    if (!atomic_load(&g_running)) return;
-    atomic_store(&g_quit, 1);
+    pthread_mutex_lock(&g_mx);
+    if (g_stopping) {
+        while (g_stopping) pthread_cond_wait(&g_cv, &g_mx);
+        pthread_mutex_unlock(&g_mx);
+        return; // this call joined the stop already in progress, never a later restart
+    }
+    if (!g_running) { pthread_mutex_unlock(&g_mx); return; }
+    g_stopping = g_quit = 1; g_pending = g_result = 0; ++g_seq;
+    pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mx);
     pthread_join(g_th, NULL);
-    atomic_store(&g_running, 0);
-    game_icon_set(NULL);                                    // the game's own icon back
+    pthread_mutex_lock(&g_mx);
+    g_running = g_stopping = 0;
+    memset(&g_job, 0, sizeof g_job); memset(g_image, 0, sizeof g_image);
+    pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mx);
 }

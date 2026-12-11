@@ -4,3 +4,13 @@ release/
 scratch/
 phone/build/
 __pycache__/
+tests/build/
+
+/build/
+/out/
+*.log
+plex.txt
+plex.txt.*
+!plex.txt.example
+.env
+.env.*

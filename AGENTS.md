@@ -5,21 +5,21 @@ Game: GTA VI PPSA38500 v01.002.001. Game facts and their evidence: [NOTES.md](NO
 
 ## How it works
 
-- The server transcodes each track to 48 kHz stereo PCM (WAV). FruityFish writes that PCM into the decoded-audio
+- Plex transcodes each track to MP3; the PS5 decodes and resamples to 48 kHz stereo PCM. FruityFish writes that PCM into the decoded-audio
   ring of a station the game really streams (The Vault, unhidden on the wheel). The game does the rest: speakers,
   position, muffling, volume.
-- Data writes, plus one 32-byte code cave that blanks the station's own song line (removed on `stop`).
-- Controlled by the FruitBasket phone app over UDP 9112. On the wheel, with the station tuned or highlighted:
-  R2 / L2 skip, L3 toggles shuffle. No overlay or menu.
-- The wheel label shows FruityFish, title, artist and the controls, and updates while the wheel is open. Album art
-  goes on the station's wheel icon.
-- One instance (UDP 9118). Data in `/data/fruityfish` (moved from `/data/gta6-fm` at start) (`jellyfin.txt`: `url`, `api_key`, optional `user`; `radio.log`).
+- Version 0.1.3 is an audio-only test: checked PCM writes and the two one-byte station-unhide writes. No wheel-label pointer replacement, synthetic label events, song-line hook, code cave or artwork writes.
+- The FruitBasket phone app uses UDP 9112. Version 0.1.6 reads L2/R2 only after the native wheel confirms fresh focus on The Vault.
+- The library index groups the configured Plex song selection. Group replies and phone play or queue commands use a library revision so a refresh cannot reuse a stale selection.
+- Version 0.1.4 requires a unique native The Vault station and a nonzero explicit PCM binding. Never restore the former any-tuned fallback or treat an unset binding as authorization. This is a coexistence test, not a proven Leonida provider API or exclusivity agreement.
+- The radio wheel shows the native name **The Vault**. Version 0.1.5 applies Plex covers only to the validated Vault texture during playback. It keeps the existing station guards, avoids reasserting art after a conflicting update, and leaves game-owned text allocations untouched.
+- One instance (UDP 9118). Data in `/data/fruityfish` (moved from `/data/gta6-fm` at start) (`plex.txt`: `url`, `token`, music selection; `radio.log`).
 - FruitBasket installs it as the `fruityfish_radio` payload (`start: game`): phoned starts it once per game session.
 
 ## Layout
 
-- `src/jellyfin/`: the Jellyfin client (config, auth, item lists, stream / image URLs, WAV reader). No game code.
-- `src/radio/`: the game side (station, label, song-line cave, passthrough feed, wheel buttons, icon).
+- `src/plex/`: config, library discovery, authentication, metadata, streaming MP3 decoder/resampler. No game code.
+- `src/radio/`: process/build guards, station unhide, passthrough feed, read-only wheel buttons, page-safe kernel wrappers. Worker shutdown joins via `pt_stop()`.
 - `src/net/`: HTTP(S) on libSceHttp (from FruitBasket).
 - `src/main.c`: player, queue, control protocol.
 - `phone/`: the phone app and home screen widget (a FruitBasket app: `layout.py`, `app.c`). Slug `fruityfish`.

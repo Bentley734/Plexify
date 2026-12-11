@@ -1,0 +1,54 @@
+FruityFish Plex 0.1.4 - reserved-station coexistence TEST
+
+Plex gets its own station using the game's existing THE VAULT slot. This build
+does not consume Leonida's AirPlay channel or its local MP3-player channel, and
+does not patch, replace or turn off Leonida. It does not create a third station
+inside Leonida's private audio engine. The visible third choice is The Vault.
+
+Changes for coexistence
+  - Scan the complete station list and require exactly one The Vault match.
+    Missing/ambiguous/unreadable/changing lists abort output before station writes.
+  - Bind PCM output explicitly to that station. An unset/revoked binding or a
+    different tuned station cannot receive PCM. Binding changes invalidate
+    cached targets, including re-binding the same pointer.
+  - No station=tuned mode and no automatic fallback to another tuned station.
+  - No UDP 9122 fallback: if the phone control port 9112 is unavailable, startup
+    stops before game access. This prevents sending commands to another service.
+  - Playback controls come from the FruityFish phone app. This build does not
+    react to L2/R2/L3 wheel shortcuts while another menu is in use.
+  - Keeps the 0.1.3 removal of wheel labels, artwork, live-label event mutation
+    and song-line code patches, plus joined worker shutdown and bounded copies.
+
+Install with GTA CLOSED
+1. Extract this ZIP. In Cyberduck upload the CONTENTS of these local folders:
+   upload/data/fruitbasket/apps/fruityfish/
+     to /data/fruitbasket/apps/fruityfish/
+   upload/data/fruitbasket/apps/fruityfish_radio/
+     to /data/fruitbasket/apps/fruityfish_radio/
+2. Replace both app.elf and app.json files; all names are already correct.
+3. Keep /data/fruityfish/plex.txt. In /data/fruityfish/radio.txt, station must be:
+     station=vault
+   This is already the normal default. An old station=tuned setting is refused.
+4. Restart the PS5 and restore your usual homebrew/FruitBasket setup. A fresh
+   game session is required to discard older resident payloads and patches.
+   Preserve both FruitBasket and Leonida crash guards.
+5. Confirm radio.log starts with FruityFish 0.1.4-plex. Versions 0.1.1
+   and 0.1.2 still contain removed presentation paths and should not be used.
+6. Choose a Plex song in the FruityFish PHONE app and tune THE VAULT on the
+   wheel in a running car. Leonida's AirPlay and Player remain their own choices.
+
+Boundaries of this test
+  The unique native-station and PCM authorization checks are implemented and
+  desktop-tested. Both PS5 payloads cross-compile and link. Combined operation
+  with Leonida has NOT been console-tested; this is not a guarantee of stability.
+  No public Leonida provider/ownership API was available. FruityFish cannot prove
+  that Leonida's closed radio code never touches the same game resources.
+  FruitBasket's own phone-framework hooks still run. A separate phone/UI conflict
+  remains possible. Stop testing if a crash recurs and retain both mods' logs.
+
+This bundle targets GTA VI PPSA38500 contentVersion 01.002.001 and FruitBasket
+v0.1. Investigated Leonida release: loader1.9/menuv0.6 per the console's log.
+No console files were modified while preparing this package.
+
+README/source/SHA256SUMS.txt/LICENSE are included. No Plex credentials or private
+Leonida configuration is included. The normal upload changes only FruityFish.

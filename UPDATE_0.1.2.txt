@@ -1,0 +1,54 @@
+FruityFish Plex 0.1.2 - playback status and memory safety update
+
+What the console log established
+  The installed 0.1.1 payload received and decoded several Plex tracks, at both
+  44.1 and 48 kHz. Its radio feed stayed at stream -1, zero chunks, with 0.80 s
+  queued. The user confirmed tracks were selected only from the phone.
+  This is a car-radio remote: select FruityFish on the RADIO WHEEL in a running
+  car to hear the selected track. The phone does not provide a separate speaker.
+
+The phone now shows Waiting for car radio and holds the progress meter still
+until a radio stream is available. Both the radio and phone must be updated.
+
+Shutdown investigation
+  The exact reason the console shut down is not established by this log. A
+  concrete SDK v0.50 copy overrun was independently confirmed in the installed
+  radio binary: fallback copies spanning pages could overrun the final tail.
+  This update bounds every kernel/process copy to both address-page boundaries,
+  serializes the full transfer, and stops on errors. It also rejects stale ring
+  pointers, failed pool reads, invalid offsets and changed decoder identity.
+  A strict content-version check now blocks game writes on unsupported builds.
+  See docs/SDK_COPY_SAFETY.md in the source for the evidence and regression tests.
+
+Supported target
+  GTA VI PPSA38500 contentVersion 01.002.001, FruitBasket v0.1.
+  Your console's metadata was read over FTP and matches this version.
+
+Install with GTA CLOSED
+  Extract the ZIP. The upload/data/ directory mirrors /data/ on the PS5.
+  In Cyberduck upload:
+    upload/data/fruitbasket/apps/fruityfish/*
+      into /data/fruitbasket/apps/fruityfish/
+    upload/data/fruitbasket/apps/fruityfish_radio/*
+      into /data/fruitbasket/apps/fruityfish_radio/
+  Accept replacement of the matching trainer-free FruityFish files only.
+  Each app folder already contains the correctly named app.elf and app.json.
+  Leave /data/fruityfish/plex.txt and radio.txt in place; no configuration change
+  is required. Source, LICENSE and this document stay on your PC.
+
+Validation and remaining limit
+  Page-copy, radio-ring, build-guard, player-state, Plex backend, HTTP-header and
+  native MP3/resampling regression tests passed on the desktop. All PS5 binaries
+  compiled and linked. A full 7,329,375-byte Plex MP3 decoded to 11,449,156 nonzero
+  stereo output frames (about 238.5 s) in the production decoder on the desktop.
+  This is not a claim of crash-free PS5 playback. The updated payload has not
+  been run on your console. Keep GTA closed until the file replacement and
+  read-back verification are complete. Preserve FruitBasket's crash guard.
+
+Rollback
+  The previous installed files were saved before replacement. Keep the affected
+  app disabled if rolling back: the previous radio contains the confirmed SDK
+  copy defect. Do not repeatedly reproduce the full-console shutdown.
+
+GPL-3.0-or-later. Complete corresponding application and FruitBasket SDK sources
+are included under source/. No Plex credentials are included.

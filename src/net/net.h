@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 enum { NET_ESETUP = -1, NET_ECONNECT = -2, NET_ETOOBIG = -3 };
-extern char net_why[96];   // the last failure's library codes (for the log; shared by threads, best effort)
+extern _Thread_local char net_why[96];   // the calling thread's last HTTP error
 
 // One GET into memory. 0: *out (malloc'd, NUL-terminated, the caller frees) holds *n bytes.
 // > 0: the HTTP status (not 200). < 0: NET_E*. got: bytes so far, may be NULL. max: the largest body accepted.

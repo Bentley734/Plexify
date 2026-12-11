@@ -1,7 +1,7 @@
 # FruityFish - PS5 payload. `make` -> fruityfish.elf, `make release` -> release/fruityfish.elf.
 # The two names below are the only place the product name lives (APP_NAME reaches the code as -DAPP_NAME).
 NAME     ?= fruityfish
-APP_NAME ?= FruityFish
+APP_NAME ?= Plexify
 
 # PS5 payload SDK: $(PS5_PAYLOAD_SDK), else the first of these that exists
 SDK     ?= $(or $(PS5_PAYLOAD_SDK),$(firstword $(wildcard $(HOME)/.local/opt/ps5-payload-sdk /opt/ps5-payload-sdk)))
@@ -15,10 +15,10 @@ CC      := $(SDK)/bin/prospero-clang
 CFLAGS  := -target x86_64-sie-ps5 -Wl,--build-id=sha1 -O2 -Wall -Wextra -Wno-unused-parameter -DAPP_NAME='"$(APP_NAME)"'
 
 OUT     := $(NAME).elf
-SRCS    := src/main.c \
+SRCS    := src/main.c src/library.c \
            src/net/net.c \
-           src/jellyfin/jf.c src/jellyfin/json.c src/jellyfin/jf_pcm.c \
-           src/radio/passthru.c src/radio/game.c src/radio/cover.c src/radio/kwrap.c
+           src/plex/plex.c src/plex/plex_pcm.c \
+           src/radio/passthru.c src/radio/game.c src/radio/kwrap.c src/radio/cover.c
 HDRS    := $(wildcard src/*.h src/*/*.h)
 # every kernel_* call goes through kwrap.c's mutex (the SDK's kernel r/w primitive is not thread-safe)
 WRAP    := -Wl,--wrap=kernel_copyin,--wrap=kernel_copyout,--wrap=kernel_proc_copyin,--wrap=kernel_proc_copyout,--wrap=kernel_getlong,--wrap=kernel_get_proc,--wrap=kernel_get_vmem_protection,--wrap=kernel_set_vmem_protection

@@ -1,49 +1,71 @@
-# FruityFish
+# Plexify
 
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-support%20me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/nicksworks)
+A PS5 app based on [hadobedo/FruityFish](https://github.com/hadobedo/FruityFish). Your Plex Media Server supplies music directly to **The Vault** on GTA VI’s radio. Browse your library, queue music and control playback through the FruitBasket phone app and widget.
 
-**Your Jellyfin music on the GTA VI car radio** (jailbroken PS5). It's its own station on the radio wheel, with your
-album art on it.
+## Features
 
-It also comes with a phone app for [FruitBasket](https://github.com/hadobedo/FruitBasket): now playing, up next, your
-library and a home screen widget.
+- Browse artists, albums, genres and songs. An artist opens their albums, and an album shows its tracks in disc and track order.
+- Jump to a letter or search artists, albums and songs with the phone keyboard.
+- Play an album, queue songs or listen to a Plex playlist.
+- Highlight The Vault on the radio wheel and use **L2** for the previous track or **R2** for the next.
+- See the full album cover in the phone app and on the radio wheel. The Now Playing tab shows the track and artist below the cover. If Plex has no cover, the radio uses The Vault's stock artwork.
 
-<p align="center">
-  <img src="docs/radio.jpg" alt="FruityFish on the radio wheel, with the track's album art" width="71%">
-  <a href="https://github.com/hadobedo/FruitBasket"><img src="docs/phone.jpg" alt="FruityFish's phone app: now playing" width="23.6%"></a>
-</p>
+The radio targets **GTA VI PPSA38500 v01.002.001**. [FruitBasket Compat](https://github.com/Bentley734/FruitBasket-compat) provides the phone features used for the green accent theme.
 
-## How to use
+## Install
 
-1. Install FruityFish from [FruitBasket](https://github.com/hadobedo/FruitBasket) (Get Apps).
-2. Put your server in `/data/fruityfish/jellyfin.txt` on the PS5 (over FTP):
-   ```
-   url=http://<your server>:8096
-   api_key=<Jellyfin: Dashboard > API Keys > +>
-   ```
-3. Get in a car and tune to FruityFish. R2 / L2 skip, L3 shuffles.
+Generate the install bundle using the build instructions below, then follow the [Plexify installation guide](PLEX_SETUP.md). The radio reads `/data/fruityfish/plex.txt`. The bundle includes a sample configuration:
 
-The radio joins about a minute after the game starts (`attach_after=` in `/data/fruityfish/radio.txt`).
+```ini
+url=http://192.168.1.10:32400
+token=YOUR_PLEX_TOKEN
+section_id=
+playlist=
+playlist_id=
+limit=0
+```
 
-No FruitBasket? Send `fruityfish.elf` (from [Releases](../../releases/latest)) to port 9021 each time you start the
-game. You get the radio, without the phone app.
+Use a server token accepted by your Plex Media Server. Set `section_id` to a numeric music-library ID, or select an audio playlist by exact `playlist` name or numeric `playlist_id`. Empty selection fields use all accessible music libraries. Set `limit=0` to load the full selection. Playlist order and duplicates are retained. Replace an expired token in the file.
 
-Proper Jellyfin login (username and password) is coming.
+The fork replaces the existing `fruityfish_radio` and `fruityfish` packages. Keep a backup of your original installation and use both replacement ELFs together. Their package IDs, local control protocol and ports are unchanged.
+
+## What changed
+
+- Plex JSON library discovery, pagination, music playlists and track metadata.
+- Authentication in `X-Plex-Token` headers; credentials are excluded from request URLs and logs.
+- Plex HTTP MP3 transcoding at 320 kbps, decoded on the PS5 using `dr_mp3`, then resampled to the radio’s 48 kHz stereo PCM.
+- Plex configuration/help in the FruitBasket phone app.
+- A local package builder with separate radio/phone manifests and checksums.
+
+Use a trusted local network. The inherited HTTP transport accepts HTTPS certificates from unknown authorities. Enable audio transcoding on your Plex server.
 
 ## Build
 
-Needs the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk), and Python 3 (numpy, Pillow) for the phone app.
+Linux/macOS: install LLVM/Clang, lld, Python 3, NumPy and Pillow, and the [PS5 payload SDK v0.50](https://github.com/ps5-payload-dev/sdk/releases/tag/v0.50). Use the exact public FruitBasket v0.1 SDK:
 
 ```sh
-git clone --recursive https://github.com/hadobedo/FruityFish
-make              # the radio: fruityfish.elf
-make -C phone     # the phone app
+git clone --branch v0.1 https://github.com/hadobedo/FruitBasket.git FruitBasket
+export PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
+make
+make -C phone FRUITBASKET="$PWD/FruitBasket"
+python3 tools/package_plex.py --output release
 ```
 
-## Credits
+The build uses the public FruitBasket v0.1 SDK. The optional compatibility features run through the installed host on PS5.
 
-- Based on [mastersword64](https://github.com/mastersword64)'s GTA6-FM radio research
-- Made by [Nick's Works](https://x.com/Nicks_Works) (me!)
+Windows: use a portable LLVM distribution with `clang` and `ld.lld`, Python with NumPy/Pillow, SDK v0.50, and the FruitBasket v0.1 SDK:
 
-Not affiliated with Jellyfin or Rockstar Games. GPL-3.0; `src/third_party/stb_image.h` is public domain / MIT
-(Sean Barrett).
+```powershell
+python tools/build_windows.py --sdk C:/path/to/ps5-payload-sdk --llvm C:/path/to/llvm/bin --fruitbasket C:/path/to/FruitBasket-v0.1
+python tools/package_plex.py --output release
+```
+
+## Verification
+
+The [host tests](tests/README.md) compile production backend and decoder code with a mocked HTTP transport. Audio fixtures are generated synthetic tones. The MP3 tests cover short nonseekable reads, resampling, mono upmix, startup before full download, end of stream and connection failures.
+
+## Credits and license
+
+Plexify by [@LSDMTHC](https://github.com/Bentley734). Based on FruityFish by [Nick’s Works / hadobedo](https://github.com/hadobedo), preserving its game/radio code and research credits to [mastersword64](https://github.com/mastersword64). See [NOTES.md](NOTES.md) for the inherited game address evidence. The Plex backend, native audio adapter, packaging and tests were added for this port.
+
+GPL-3.0-or-later; see [LICENSE](LICENSE). `stb_image.h` and `dr_mp3.h` retain their own MIT/public-domain notices. See `src/third_party/dr_mp3.source.txt` for the decoder’s pinned source. This fork is not affiliated with Plex, Rockstar Games or the original authors.

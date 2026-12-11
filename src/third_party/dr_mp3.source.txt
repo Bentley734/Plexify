@@ -1,0 +1,5 @@
+dr_mp3.h
+Upstream: https://github.com/mackron/dr_libs
+Commit: dfbebc36e7a17a0f9511798c1bd77d96f0e74413
+Source: https://raw.githubusercontent.com/mackron/dr_libs/dfbebc36e7a17a0f9511798c1bd77d96f0e74413/dr_mp3.h
+License: public domain or MIT, reproduced in dr_mp3.h. Header unmodified.

@@ -1,5 +1,19 @@
 # Notes
 
+## 0.1.5 Vault artwork test
+
+The optional wheel-art path uses only the inherited `audio_mix_the_vault`
+texture lookup and its BC7 layout. The track and album URLs are prepared on
+the player thread and copied into jobs. A worker fetches, decodes and encodes
+the images. The player applies a completed job only while The Vault is
+streaming. Full pixel comparisons guard updates and restoration after the
+first snapshot. The game still owns the allocation. There is no lifetime lock
+or runtime compatibility guarantee with another texture writer.
+
+## 0.1.3 removal of wheel presentation patches
+
+The text, live-event, song-line and artwork implementation described in the historical research below has been removed from the executable source. In particular, the owning text object's string pointer is never redirected to image BSS. The documented destructor frees that pointer, making the old approach an invalid-free risk. Custom artwork writes also relied on an unpinned game texture allocation. The 0.1.2 console test crashed after 52 audio commits; no fault registers were retained, so this does not establish the initiating crash instruction. The 0.1.3 test build uses the native **The Vault** label and artwork, and retains only station unhide writes, checked PCM ring writes and read-only wheel controls. No new game addresses were introduced. The radio worker is joined before payload shutdown.
+
 FruityFish replaces the radio payload of GTA6-FM-jellyfin. That repo mixes our code with mastersword64's
 unlicensed code, so this one is a rewrite. Our files carried over (same author): `passthru.c/.h`, `kwrap.c`,
 `cover.c`'s BC7 encoder and tiling, and the JSON walker from `jellyfin.c`. `net.c/.h` come from FruitBasket.
